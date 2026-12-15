@@ -721,3 +721,13 @@ test('le PvP est bloqué partout sans modifier les dégâts infligés aux mobs',
   start(s,'q');
   assert.equal(s.ctx.onPlayerDamagingOtherPlayer('p','q',10,'Arrow'), 'preventDamage');
 });
+
+test('alt action : lits et trappes bloqués, autres interactions préservées', () => {
+  const s=setup(), attempt=(block,target=null) => s.ctx.onPlayerAttemptAltAction('p',1,2,3,block,target);
+  for (const block of ['White Bed','Red Bed','_White Bed Head','_Light Blue Bed Head|meta|rot1','Maple Trapdoor','Cedar Trapdoor|meta|rot2|open'])
+    assert.equal(attempt(block),'preventAction',block);
+  for (const block of ['Bedrock','Maple Door','Button','Chest','Air','Bread Block',undefined,null])
+    assert.equal(attempt(block),undefined,String(block));
+  assert.equal(attempt('White Bed','npc'),undefined);
+  assert.equal(attempt('Maple Trapdoor','npc'),undefined);
+});
