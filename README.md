@@ -5,7 +5,7 @@ Base de World Code pour un hôtel à anomalies, inspirée du principe de copie d
 ## Installer et tester
 
 1. Dans un **monde de test**, copie [`world-code/worldCode.js`](world-code/worldCode.js) dans le World Code Bloxd (`F8`), puis sauvegarde.
-2. À la connexion, le joueur arrive en `[16, 3, 3]`. Clique sur le NPC « NO EXIT | Réception » à `[19.5, 3, 21.5]`, créé par le code.
+2. À la connexion, le joueur arrive en `[16, 3, 3]`. Clique sur le NPC « NO EXIT | Reception » à `[19.5, 3, 21.5]`, créé par le code.
 3. Explore la première salle, puis clique sur le bouton « anomalie » dans l'ascenseur d'entrée ou sur le bouton « aucune anomalie » dans l'ascenseur de sortie.
 
 Les coordonnées et le comportement des boutons doivent encore être **validés en jeu**. Le code interprète chaque bouton comme un bloc cliquable aux coordonnées fournies ; aucun bloc ni aucun bâtiment n'est créé par le code. Si le NPC n'apparaît pas, vérifie les protections et la limite de mobs. Quitter ou mourir termine la partie. Les parties ne survivent pas à un redémarrage du World Code.
@@ -14,13 +14,15 @@ Les coordonnées et le comportement des boutons doivent encore être **validés 
 
 ## Guide de bienvenue
 
-À chaque connexion, « La voix » explique les règles en six répliques, sans bloquer le jeu. Le panneau disparaît à la fin ; une défaite ou un respawn l'arrête aussi. Le joueur peut utiliser `/guide` pour le réécouter ou `/guide stop` pour le fermer. Comme les autres commandes World Code, celles-ci ne sont pas reçues en mode admin.
+Les messages et dialogues affichés aux joueurs sont en anglais.
+
+À chaque connexion, « The Voice » explique les règles en six répliques, sans bloquer le jeu. Le panneau disparaît à la fin ; une défaite ou un respawn l'arrête aussi. Le joueur peut utiliser `/guide` pour le réécouter ou `/guide stop` pour le fermer. Comme les autres commandes World Code, celles-ci ne sont pas reçues en mode admin.
 
 La voix utilise l'option native `dialogue` de Bloxd : un synthétiseur **grave et lent** produit des sons par syllabe pendant que les mots s'affichent. Ce n'est pas une narration humaine enregistrée. Le texte, le rythme (`GUIDE_LINE_MS`) et les paramètres de la voix (`GUIDE_VOICE`) sont modifiables en haut du World Code. L'audibilité, la lisibilité et le rythme restent à vérifier dans Bloxd.
 
 ## Coordonnées configurées
 
-Les coordonnées de chunks ci-dessous sont celles des modèles originaux ; un chunk fait 32 × 32 × 32 blocs. La disposition relative des trois chunks est conservée dans chaque partie.
+Les coordonnées de chunks ci-dessous sont celles des modèles originaux ; un chunk fait 32 × 32 × 32 blocs. La disposition des modèles est indépendante de celle de la partie : dans la copie, la salle est placée entre les deux couloirs.
 
 | Élément | Coordonnées |
 | --- | --- |
@@ -32,7 +34,15 @@ Les coordonnées de chunks ci-dessous sont celles des modèles originaux ; un ch
 | Bouton « anomalie » | bloc `[28, 36, 14]` |
 | Bouton « aucune anomalie » | bloc `[-29, 36, 18]` |
 
-Le spawn et les boutons sont translatés par rapport au nouveau chunk d'entrée ; ils ne restent donc pas aux coordonnées du modèle original. Les salles alternatives doivent présenter des ouvertures compatibles avec la salle normale. Les **28 salles d'anomalies sont toutes actives** : chacune est une copie de la salle normale modifiée, parfois de façon subtile. Un chunk vide tiré ne peut pas être copié et renvoie le joueur à l'accueil.
+Dans chaque partie, en partant du chunk d'entrée et en avançant vers les X négatifs :
+
+```text
+entrée [0, 0, 0]  →  salle [-1, 0, 0]  →  sortie [-2, 0, 0]
+```
+
+Ces décalages sont des **chunks relatifs**, pas les coordonnées des modèles. La première salle est copiée depuis `[1, 1, 0]` ; aux étages suivants, la salle normale ou une anomalie est copiée au **même emplacement central**. Les deux couloirs restent en place. Les boutons et le spawn sont translatés selon leur propre chunk de destination, et le centre fourni à `onRoomEvent` est celui de la salle centrale. L'alignement réel des ouvertures et le sens de parcours doivent encore être vérifiés en jeu.
+
+Le spawn et les boutons ne restent donc pas aux coordonnées du modèle original. Les salles alternatives doivent présenter des ouvertures compatibles avec la salle normale. Les **28 salles d'anomalies sont toutes actives** : chacune est une copie de la salle normale modifiée, parfois de façon subtile. Un chunk vide tiré ne peut pas être copié et renvoie le joueur à l'accueil.
 
 ### `copyChunk` : conversion des coordonnées
 
@@ -77,7 +87,7 @@ Par exemple, pour faire apparaître un NPC dans l'anomalie 2 et le retirer ensui
 ```js
 function onRoomEvent(roomId, roomNum, x, y, z, playerId) {
   if (roomId === 2) {
-    const mobId = api.attemptSpawnMob("NPC", x, y, z, { name: "Anomalie" });
+    const mobId = api.attemptSpawnMob("NPC", x, y, z, { name: "Anomaly" });
 
     // Le spawn peut échouer et renvoyer null.
     return () => {
