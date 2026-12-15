@@ -93,6 +93,7 @@ const SECOND_ROOM_GUIDE = [
 ];
 const GUIDE_LINES = [...FIRST_ROOM_GUIDE, ...SECOND_ROOM_GUIDE];
 const GUIDE_LINE_MS = 8500;
+const TUTORIAL_DELAY_MS = 4000;
 // Ambiance réglable ; les sons et commentaires sont volontairement espacés.
 const LOBBY_MUSIC = "Slow-Motion-Bensound";
 const AMBIENT_SOUNDS = ["carCrash", "doorKnock", "horrorFright", "metalDoorKnock", "pulseFromTheDark", "zapAccent2", "zapAccent1", "fireCrackle", "extinguisherSpray", "firecracker", "hoeTill"];
@@ -439,6 +440,7 @@ function endRun(id) {
   runs.delete(id);
   run.members.delete(id);
   run.tutorials.delete(id);
+  run.pendingTutorials.delete(id);
   run.arrivals.delete(id);
   if (run.fade) tint(id, null);
   clearButtonArrows(id);
@@ -465,7 +467,7 @@ function begin(id, members = [id]) {
   catch (_) { msg(id, "Could not identify the lobby. Please try again.", "alert"); return false; }
   const site = chooseOrigin(fixedLobby);
   if (!site || site.error) { msg(id, site?.error || "Could not reserve a game area.", "alert"); return false; }
-  const run = { ...site, members: new Set(members), tutorials: new Map(members.map(member => [member, [false, false]])), arrivals: new Map(), queue: [], floor: 1, state: "loading", isAnomaly: false, roomId: "default", roomCleanup: null, needsCleanup: false, fade: null, soundTimer: randomDelay(30000, 65000), voiceTimer: randomDelay(VOICE_DELAY_MIN_MS, VOICE_DELAY_MAX_MS), previousVoiceLine: null, particleTimer: PARTICLE_INTERVAL_MS };
+  const run = { ...site, members: new Set(members), tutorials: new Map(members.map(member => [member, [false, false]])), arrivals: new Map(), pendingTutorials: new Map(), queue: [], floor: 1, state: "loading", isAnomaly: false, roomId: "default", roomCleanup: null, needsCleanup: false, fade: null, soundTimer: randomDelay(30000, 65000), voiceTimer: randomDelay(VOICE_DELAY_MIN_MS, VOICE_DELAY_MAX_MS), previousVoiceLine: null, particleTimer: PARTICLE_INTERVAL_MS };
   const t = NO_EXIT.templates;
   queueCopy(run, t.entrance, run.targets[0]);
   queueCopy(run, t.room, run.targets[1]);
@@ -561,6 +563,7 @@ function processCopy(run) {
 function advance(id, run) {
   run.state = "loading"; // Bloquer immédiatement tous les autres clics.
   run.arrivals.clear();
+  run.pendingTutorials.clear();
   for (const member of run.members) stopGuide(member);
   run.needsCleanup = true;
   // Le déplacement et la copie n'ont lieu qu'une fois l'écran noir.
@@ -584,6 +587,10 @@ function tickFloorArrivals(run, elapsed) {
     if (vector(pos) && run.targets.some(target => same(chunkOrigin(pos), target))) {
       run.arrivals.delete(id); // Liberté de mouvement dès l'arrivée confirmée.
       recordArrival(id, run);
+      const step = roomNumber(run);
+      const seen = run.tutorials.get(id);
+      if (seen && step >= 0 && step < 2 && !seen[step])
+        run.pendingTutorials.set(id, { step, elapsed: 0 });
       continue;
     }
     arrival.elapsed += elapsed;
@@ -603,16 +610,17 @@ function tickFloorArrivals(run, elapsed) {
     try { msg(id, "Could not reach the floor. Returning to the lobby.", "alert"); } catch (_) {}
   }
 }
-// Chaque joueur reçoit son propre tutoriel à l'entrée réelle dans la salle.
-function maybeStartRoomGuide(id, run) {
-  const step = roomNumber(run);
-  const seen = run.tutorials.get(id);
-  if (!seen || step < 0 || step >= 2 || seen[step]) return;
-  let pos;
-  try { pos = api.getPosition(id); } catch (_) { return; }
-  if (!vector(pos) || !same(chunkOrigin(pos), run.targets[1])) return;
-  seen[step] = true;
-  startGuide(id, step === 0 ? FIRST_ROOM_GUIDE : SECOND_ROOM_GUIDE);
+// Décompte individuel après l'arrivée confirmée, même sans entrer dans le chunk central.
+function tickRoomTutorials(run, elapsed) {
+  for (const [id, pending] of run.pendingTutorials) {
+    pending.elapsed += elapsed;
+    if (pending.elapsed < TUTORIAL_DELAY_MS || guides.has(id)) continue;
+    run.pendingTutorials.delete(id);
+    const seen = run.tutorials.get(id);
+    if (!seen || seen[pending.step] || roomNumber(run) !== pending.step) continue;
+    seen[pending.step] = true;
+    startGuide(id, pending.step === 0 ? FIRST_ROOM_GUIDE : SECOND_ROOM_GUIDE);
+  }
 }
 function gameTick(ms) {
   tickGuides(ms);
@@ -672,9 +680,9 @@ function gameTick(ms) {
         }
       }
       if (run.state === "playing") {
+        tickRoomTutorials(run, elapsed);
         tickFloorArrivals(run, elapsed);
         if (!run.members.size) continue;
-        for (const member of run.members) maybeStartRoomGuide(member, run);
         tickAmbience(run, elapsed);
       }
     } catch (e) { const member = run.members.values().next().value; if (member != null) fail(member, e.message || "An error occurred while preparing the room."); }
@@ -838,8 +846,13 @@ onPlayerJoin = (id) => {
 onPlayerLeave = (id) => { finishRecord(id); shopOpen.delete(id); nearReception.delete(id); knownShopPlayers.delete(id); removeWaitingPlayer(id); stopGuide(id, false); endRun(id); };
 playerCommand = (id, command) => {
   const text = String(command ?? "").trim().replace(/^\//, "").toLowerCase();
-  if (text === "guide") { startGuide(id); return true; }
-  if (text === "guide stop") { stopGuide(id); return true; }
+  if (text === "guide" || text === "guide stop") {
+    const run = runs.get(id);
+    const pending = run?.pendingTutorials.get(id);
+    if (pending) { run.tutorials.get(id)[pending.step] = true; run.pendingTutorials.delete(id); }
+    if (text === "guide") startGuide(id); else stopGuide(id);
+    return true;
+  }
   // Ne rien retourner : les commandes natives Bloxd doivent rester disponibles.
 };
 // Les deux parties sont des variantes de blocs distinctes, pas des blockData.
