@@ -10,7 +10,11 @@ Base de World Code pour un hôtel à anomalies, inspirée du principe de copie d
 
 Les coordonnées et le comportement des boutons doivent encore être **validés en jeu**. Le code interprète chaque bouton comme un bloc cliquable aux coordonnées fournies ; aucun bloc ni aucun bâtiment n'est créé par le code. Si le NPC n'apparaît pas, vérifie les protections et la limite de mobs. Quitter ou mourir termine la partie. Les parties ne survivent pas à un redémarrage du World Code.
 
-**Attention :** chaque partie écrase trois chunks entiers à des positions aléatoires dans la zone X/Z `[-100000, 100000]`, Y `[1000, 10000]`. Les chunks des modèles et ceux des autres parties actives sont évités, mais les constructions existantes et les anciennes parties **ne sont pas détectées**. Assure-toi que cette zone peut être écrasée. Les copies ne sont pas effacées à la fin.
+**Attention :** chaque partie écrase trois chunks entiers. Dans les lobbies autres que `no_exit-v1`, leur position est aléatoire dans la zone X/Z `[-100000, 100000]`, Y `[1000, 10000]`. Les chunks des modèles et ceux des autres parties actives sont évités, mais les constructions existantes et les anciennes parties **ne sont pas détectées**. Les copies ne sont pas effacées à la fin.
+
+Dans le lobby `no_exit-v1`, les parties réutilisent toujours les **mêmes trois chunks**, autour du point `[4096, 1000, 4096]`, pour limiter le chargement du monde d'édition. Le point Y=1000 appartient au chunk dont la base est Y=992 ; la construction occupe donc Y=992 à 1023. Les trois chunks couvrent X=4032 à 4127 et Z=4096 à 4127 : **assure-toi que cette zone peut être écrasée** avant de lancer une partie. Le point est modifiable via `FIXED_TEST_ANCHOR` dans `src/worldCode.js` (puis `npm run build`). Les modèles configurés ne seront pas écrasés : une collision avec eux est refusée.
+
+Dans ce lobby de test uniquement, **une seule partie peut être active à la fois**, pour éviter que les joueurs remplacent mutuellement leurs salles. Les autres joueurs sont invités à attendre ; la zone se libère à la fin de la partie ou à la déconnexion. Dans les autres lobbies, les parties restent individuelles et aléatoires.
 
 ## Modifier et générer le World Code
 
@@ -71,7 +75,7 @@ Les modèles sont renseignés en **coordonnées de chunks**, comme ci-dessus. La
 - Aux étages suivants : 34 % salle normale et 66 % salle alternative, tirée uniformément parmi les anomalies actives. Si la liste est vide, la salle normale est utilisée à chaque fois.
 - La réponse est comparée au type de la salle. Une bonne réponse mène à l’étage suivant. Une mauvaise réponse termine la partie et renvoie le joueur au spawn `[16, 3, 3]` ; il peut cliquer sur la réception pour recommencer. Les conditions de victoire restent à définir.
 - Les chunks source et destination sont demandés via `getBlock` avant `copyChunk`. Le code cherche un bloc témoin dans le modèle, met temporairement le bloc correspondant à l'air **dans la destination**, puis vérifie sa recopie. La recherche est limitée à 64 lectures par tick et ne modifie jamais les modèles. Une source vide ou une copie échouée renvoie à l'accueil. Une salle sans bloc solide ou contenant seulement des blocs qui changent spontanément n'est pas un modèle fiable.
-- Les messages utilisent des gris bleutés et du blanc. L'apparence blanc/marron/gris de l'hôtel dépend des constructions.
+- Les messages utilisent des segments stylés gris bleutés et blancs, sans préfixe textuel « NO EXIT ». Le NPC de réception est à 75 % de sa taille normale. L'apparence blanc/marron/gris de l'hôtel dépend des constructions.
 
 ## Programmer ses anomalies : `onRoomEvent`
 

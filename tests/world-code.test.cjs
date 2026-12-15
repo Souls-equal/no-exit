@@ -5,8 +5,8 @@ const vm = require('node:vm');
 const code = fs.readFileSync(process.env.NO_EXIT_TEST_CODE || 'src/worldCode.js', 'utf8');
 const key = p => p.join(',');
 const origin = p => p.map(n => Math.floor(n / 32) * 32);
-function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWorks = true} = {}) {
-  const cells = new Map(), copiedChunks = new Map(), positions = new Map(), copies = [], messages = [], dialogues = [], logs = [];
+function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWorks = true, lobbyName = "public"} = {}) {
+  const cells = new Map(), copiedChunks = new Map(), positions = new Map(), copies = [], messages = [], styledMessages = [], scales = [], dialogues = [], logs = [];
   const sources = new Set();
   for (let x = -1; x <= 29; x++) sources.add(key([x * 32,32,0]));
   function getBlock(x,y,z) {
@@ -18,7 +18,9 @@ function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWo
     return 'Stone';
   }
   const api = {
-    sendMessage: (id, m) => messages.push([id, m.map(p => p.str).join('')]),
+    sendMessage: (id, m) => { styledMessages.push([id, m]); messages.push([id, m.map(p => p.str).join('')]); },
+    getLobbyName: () => lobbyName,
+    setLifeformScale: (id, scale) => scales.push([id, scale]),
     log: value => logs.push(value),
     setPosition: (id, pos) => positions.set(id, Array.from(pos)),
     getPosition: id => positions.get(id),
@@ -35,7 +37,7 @@ function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWo
     },
   };
   const ctx = vm.createContext({api, Math: Object.create(Math)}); vm.runInContext(code, ctx);
-  return {ctx, positions, copies, messages, dialogues, logs, evalCode: str => vm.runInContext(str, ctx)};
+  return {ctx, positions, copies, messages, styledMessages, scales, dialogues, logs, evalCode: str => vm.runInContext(str, ctx)};
 }
 function ticks(ctx, n) { for (let i=0;i<n;i++) ctx.tick(50); }
 function click(ctx,id,pos) { ctx.onPlayerClick(id,false,...pos,'Button',null); }
@@ -403,4 +405,77 @@ test('les erreurs de configuration visibles par le joueur sont en anglais', () =
     assert.match(s.messages.at(-1)[1],expected);
     assert.equal(s.copies.length,0);
   }
+});
+
+
+test('no_exit-v1 : zone fixe contenant Y=1000 et réutilisée après chaque partie', () => {
+  const s=setup({lobbyName:'no_exit-v1'});
+  s.evalCode('Math.random = () => 0.2'); start(s);
+  assert.deepEqual(s.copies.slice(0,3).map(c=>c[1]), [[4096,992,4096],[4064,992,4096],[4032,992,4096]]);
+  assert.deepEqual(s.positions.get('p'),[4125,995,4113]);
+  assert.ok(s.copies.every(([,p]) => p[1] <= 1000 && p[1]+31 >= 1000));
+  const firstTargets=s.copies.slice(0,3).map(c=>c[1]);
+  s.ctx.onPlayerLeave('p'); s.evalCode('Math.random = () => 0.9');
+  start(s,'q');
+  assert.deepEqual(s.copies.slice(3,6).map(c=>c[1]),firstTargets);
+});
+test('no_exit-v1 : une partie à la fois, sans écraser celle en cours', () => {
+  const s=setup({lobbyName:'no_exit-v1'}); start(s,'p');
+  s.ctx.onPlayerJoin('q'); s.ctx.onPlayerClick('q',false,0,0,0,null,'npc'); ticks(s.ctx,25);
+  assert.equal(s.copies.length,3); assert.equal(s.evalCode('runs.has("p")'),true);
+  assert.equal(s.evalCode('runs.has("q")'),false);
+  assert.deepEqual(s.positions.get('q'),[16,3,3]);
+  assert.match(s.messages.at(-1)[1],/test area is in use/i);
+  s.ctx.onPlayerLeave('p'); s.ctx.onPlayerClick('q',false,0,0,0,null,'npc'); ticks(s.ctx,25);
+  assert.equal(s.copies.length,6); assert.equal(s.evalCode('runs.has("q")'),true);
+});
+test('un lobby différent garde les positions aléatoires sans recouvrement', () => {
+  const s=setup({lobbyName:'no_exit-v1-other'}); start(s,'p'); start(s,'q');
+  assert.equal(s.evalCode('runs.size'),2);
+  assert.equal(s.evalCode('[...runs.values()][0].targets.some(p => [...runs.values()][1].targets.some(q => same(p,q)))'),false);
+  assert.notDeepEqual(s.copies[0][1],[4096,992,4096]);
+});
+test('la zone fixe ne doit jamais écraser un modèle', () => {
+  const s=setup({lobbyName:'no_exit-v1'});
+  s.evalCode('NO_EXIT.templates.room = [4096,992,4096]');
+  s.ctx.onPlayerJoin('p'); s.ctx.onPlayerClick('p',false,0,0,0,null,'npc'); ticks(s.ctx,10);
+  assert.equal(s.copies.length,0); assert.equal(s.evalCode('runs.size'),0);
+  assert.match(s.messages.at(-1)[1],/test area overlaps a template/);
+});
+test('si le lobby ne peut pas être identifié aucune zone aléatoire n’est écrite', () => {
+  const s=setup(); s.ctx.api.getLobbyName=() => { throw Error('unavailable'); };
+  s.ctx.onPlayerJoin('p'); s.ctx.onPlayerClick('p',false,0,0,0,null,'npc'); ticks(s.ctx,10);
+  assert.equal(s.copies.length,0); assert.equal(s.evalCode('runs.size'),0);
+  assert.match(s.messages.at(-1)[1],/Could not identify the lobby/);
+});
+test('le NPC de réception est réduit après son apparition et après réapparition', () => {
+  const s=setup(); s.ctx.onPlayerJoin('p'); ticks(s.ctx,1);
+  assert.deepEqual(s.scales,[['npc',0.75]]);
+  s.ctx.onMobDespawned('npc'); ticks(s.ctx,42);
+  assert.deepEqual(s.scales,[['npc',0.75],['npc',0.75]]);
+});
+test('messages avec segments stylés et sans préfixe NO EXIT', () => {
+  const s=setup(); start(s);
+  click(s.ctx,'p',exitButton(s.copies[0][1])); ticks(s.ctx,10);
+  assert.ok(s.styledMessages.length >= 5);
+  for (const [,parts] of s.styledMessages) {
+    assert.ok(Array.isArray(parts)); assert.ok(parts.length >= 2);
+    assert.ok(parts.every(p => typeof p.str === 'string' && /^#[0-9a-f]{6}$/i.test(p.style.color)));
+    assert.doesNotMatch(parts.map(p=>p.str).join(''),/^\s*NO EXIT/i);
+  }
+  const welcome=s.styledMessages[0][1];
+  assert.ok(welcome.length >= 4);
+  assert.ok(welcome.some(p => p.str.includes('/guide') && p.style.fontWeight === 'bold'));
+  assert.ok(new Set(welcome.map(p => p.style.color)).size >= 2);
+});
+
+test('la défaite libère immédiatement la zone de test pour un autre joueur', () => {
+  const s=setup({lobbyName:'no_exit-v1'}); start(s,'p');
+  s.ctx.onPlayerJoin('q'); s.ctx.onPlayerClick('q',false,0,0,0,null,'npc');
+  assert.equal(s.evalCode('runs.has("q")'),false);
+  click(s.ctx,'p',translated(s.copies[0][1],[28,36,14]));
+  assert.equal(s.evalCode('runs.has("p")'),false);
+  s.ctx.onPlayerClick('q',false,0,0,0,null,'npc'); ticks(s.ctx,25);
+  assert.equal(s.evalCode('runs.has("q")'),true);
+  assert.deepEqual(s.copies[3][1],[4096,992,4096]);
 });
