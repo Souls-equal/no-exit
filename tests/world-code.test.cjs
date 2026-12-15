@@ -15,7 +15,7 @@ function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWo
     if (cells.has(cell)) return cells.get(cell);
     const source = copiedChunks.get(c) || (sources.has(c) ? c : null);
     if (source) {
-      if (!sourceEmpty && source === '0,32,0' && x-chunk[0] === 1 && y-chunk[1] === 6 && z-chunk[2] === 16) return 'Board';
+      if (!sourceEmpty && source === '0,32,0' && x-chunk[0] === 1 && y-chunk[1] === 6 && z-chunk[2] === 16) return 'Noticeboard';
       return !sourceEmpty && x - chunk[0] === 16 && y - chunk[1] === 0 && z - chunk[2] === 16 ? 'Bedrock' : 'Air';
     }
     return 'Stone';
@@ -792,14 +792,16 @@ test('la mise à jour conserve les autres données de la board et remplace la ta
   click(s.ctx,'p',normalButton(s.copies[0][1])); ticks(s.ctx,10);
   assert.deepEqual(s.blockData.get(key(board)),{custom:'keep',persisted:{other:7,shared:{text:'002',textSize:2,color:'white'}}});
 });
-test('board absente ou API indisponible : pas de modification d’un autre bloc et partie jouable', () => {
-  const missing=setup(); const oldGet=missing.ctx.api.getBlock;
-  missing.ctx.api.getBlock=(x,y,z) => {
-    if (((x%32)+32)%32===1 && ((y%32)+32)%32===6 && ((z%32)+32)%32===16) return 'Stone';
-    return oldGet(x,y,z);
-  };
-  start(missing); assert.equal(missing.boardWrites.length,0); assert.equal(missing.evalCode('runs.get("p").state'),'playing');
-  assert.match(missing.logs.join(' '),/floor board missing/);
+test('mise à jour sans lecture du nom du bloc, y compris Noticeboard et nom inconnu', () => {
+  const s=setup({lobbyName:'no_exit-v1'}); start(s);
+  assert.equal(s.ctx.api.getBlock(4097,998,4112),'Noticeboard');
+  assert.deepEqual(s.boardWrites[0],[[4097,998,4112],{persisted:{shared:{text:'001',textSize:2}}}]);
+  // Même si la lecture du nom est indisponible, les données sont mises à jour.
+  s.ctx.api.getBlock=()=>{throw Error('getBlock indisponible');};
+  s.evalCode('runs.get("p").floor=11; updateFloorBoard(runs.get("p"))');
+  assert.deepEqual(s.boardWrites.at(-1),[[4097,998,4112],{persisted:{shared:{text:'011',textSize:2}}}]);
+});
+test('API de données indisponible : erreur journalisée sans interrompre la partie', () => {
   const failed=setup(); failed.ctx.api.setBlockData=()=>{throw Error('unavailable');}; start(failed);
   assert.equal(failed.evalCode('runs.get("p").state'),'playing'); assert.match(failed.logs.join(' '),/floor board.*unavailable/);
   const copyFailed=setup({copyWorks:false}); start(copyFailed); assert.equal(copyFailed.boardWrites.length,0);
