@@ -199,7 +199,7 @@ test('tutoriel en deux étapes : uniquement en entrant dans les deux premières 
   let line=s.dialogues.at(-1);
   assert.equal(line[0],'p'); assert.equal(line[1],'dialogue');
   assert.equal(line[2].speakerName,'The Voice');
-  assert.equal(line[2].voice.pitchHz,85); assert.equal(line[2].voice.syllableMs,110);
+  assert.equal(line[2].voice,'regular');
   assert.match(line[2].line,/room.*normal.*Remember/);
   s.ctx.tick(8500);
   assert.match(s.dialogues.at(-1)[2].line,/nothing.*entrance elevator/i);
@@ -421,7 +421,7 @@ test('les messages de jeu et la réception sont en anglais', () => {
   assert.equal(npc[0], 'Reception');
   assert.match(s.messages[0][1], /Welcome.*receptionist.*\/guide/);
   assert.match(s.messages[1][1], /Preparing the hotel/);
-  assert.match(s.messages.at(-1)[1], /Floor 1.*explore the room/);
+  assert.match(s.messages.at(-1)[1], /Floor 0.*explore the room/);
   const entrance=s.copies[0][1];
   click(s.ctx,'p',normalButton(entrance));
   assert.match(s.messages.at(-1)[1], /Correct answer\.\nThe elevator is going up…/);
@@ -756,22 +756,23 @@ test('changement de bloc : ouverture et fermeture des trappes refusées sans blo
   assert.equal(change('Maple Trapdoor',undefined),undefined);
 });
 
-test('board fixe : 001 puis 002 après copie, réinitialisée au redémarrage', () => {
+test('board fixe : 000 puis 001 après copie, réinitialisée au redémarrage', () => {
   const s=setup({lobbyName:'no_exit-v1'}); start(s);
-  assert.deepEqual(s.boardWrites, [[[4097,998,4112],{persisted:{shared:{text:'001',textSize:2}}}]]);
+  assert.deepEqual(s.boardWrites, [[[4097,998,4112],{persisted:{shared:{text:'000',textSize:2}}}]]);
   s.evalCode('NO_EXIT.normalChance = 1');
   click(s.ctx,'p',normalButton(s.copies[0][1]));
   assert.equal(s.boardWrites.length,1); // pas d'avance avant la copie vérifiée
   ticks(s.ctx,10);
-  assert.deepEqual(s.boardWrites.at(-1),[[4097,998,4112],{persisted:{shared:{text:'002',textSize:2}}}]);
-  s.ctx.onPlayerLeave('p'); start(s,'q');
   assert.deepEqual(s.boardWrites.at(-1),[[4097,998,4112],{persisted:{shared:{text:'001',textSize:2}}}]);
+  assert.match(s.messages.at(-1)[1],/Floor 1.*explore the room/);
+  s.ctx.onPlayerLeave('p'); start(s,'q');
+  assert.deepEqual(s.boardWrites.at(-1),[[4097,998,4112],{persisted:{shared:{text:'000',textSize:2}}}]);
 });
 test('affichage à trois chiffres jusqu’à 999, sans condition de victoire implicite', () => {
   const s=setup();
-  for (const [floor,text] of [[1,'001'],[9,'009'],[10,'010'],[99,'099'],[100,'100'],[999,'999'],[1000,'999']])
+  for (const [floor,text] of [[0,'000'],[1,'001'],[9,'009'],[10,'010'],[99,'099'],[100,'100'],[999,'999'],[1000,'999']])
     assert.equal(s.evalCode(`floorLabel(${floor})`),text);
-  start(s); s.evalCode('NO_EXIT.normalChance = 1; runs.get("p").floor = 9');
+  start(s); s.evalCode('NO_EXIT.normalChance = 1; runs.get("p").floor = 10');
   click(s.ctx,'p',normalButton(s.copies[0][1])); ticks(s.ctx,10);
   assert.equal(s.boardWrites.at(-1)[1].persisted.shared.text,'010');
 });
@@ -782,23 +783,23 @@ test('board translatée par partie et partagée une seule fois par le groupe', (
   start(s,'r'); const other=s.copies[3][1], otherBoard=translated(other,[1,38,16]);
   assert.deepEqual(s.boardWrites.at(-1)[0],otherBoard); assert.notDeepEqual(board,otherBoard);
   click(s.ctx,'q',normalButton(entrance)); ticks(s.ctx,10);
-  assert.equal(s.blockData.get(key(board)).persisted.shared.text,'002');
-  assert.equal(s.blockData.get(key(otherBoard)).persisted.shared.text,'001');
+  assert.equal(s.blockData.get(key(board)).persisted.shared.text,'001');
+  assert.equal(s.blockData.get(key(otherBoard)).persisted.shared.text,'000');
   assert.equal(s.boardWrites.length,3);
 });
 test('la mise à jour conserve les autres données de la board et remplace la taille du texte', () => {
   const s=setup(); start(s); const board=s.boardWrites[0][0];
   s.blockData.set(key(board),{custom:'keep',persisted:{other:7,shared:{text:'old',textSize:1,color:'white'}}});
   click(s.ctx,'p',normalButton(s.copies[0][1])); ticks(s.ctx,10);
-  assert.deepEqual(s.blockData.get(key(board)),{custom:'keep',persisted:{other:7,shared:{text:'002',textSize:2,color:'white'}}});
+  assert.deepEqual(s.blockData.get(key(board)),{custom:'keep',persisted:{other:7,shared:{text:'001',textSize:2,color:'white'}}});
 });
 test('mise à jour sans lecture du nom du bloc, y compris Noticeboard et nom inconnu', () => {
   const s=setup({lobbyName:'no_exit-v1'}); start(s);
   assert.equal(s.ctx.api.getBlock(4097,998,4112),'Noticeboard');
-  assert.deepEqual(s.boardWrites[0],[[4097,998,4112],{persisted:{shared:{text:'001',textSize:2}}}]);
+  assert.deepEqual(s.boardWrites[0],[[4097,998,4112],{persisted:{shared:{text:'000',textSize:2}}}]);
   // Même si la lecture du nom est indisponible, les données sont mises à jour.
   s.ctx.api.getBlock=()=>{throw Error('getBlock indisponible');};
-  s.evalCode('runs.get("p").floor=11; updateFloorBoard(runs.get("p"))');
+  s.evalCode('runs.get("p").floor=12; updateFloorBoard(runs.get("p"))');
   assert.deepEqual(s.boardWrites.at(-1),[[4097,998,4112],{persisted:{shared:{text:'011',textSize:2}}}]);
 });
 test('API de données indisponible : erreur journalisée sans interrompre la partie', () => {

@@ -64,13 +64,8 @@ const TEXT_STYLES = {
   soft: { color: "#8295ad", fontWeight: "bold" },
   alert: { color: "#d4d8df", fontWeight: "bold" },
 };
-// La synthèse native de Bloxd produit des sons par syllabe, pas une voix humaine.
-const GUIDE_VOICE = {
-  waveform: "triangle", pitchHz: 85, glideSemitones: -1.2,
-  durationMs: 110, attackMs: 8, releaseMs: 25, lowpassHz: 650, volume: 0.8,
-  intonation: { variationSemitones: 0.8, declineSemitones: 3, questionRiseSemitones: 1.5, exclaimLiftSemitones: 1 },
-  syllableMs: 110,
-};
+// Voix native standard : sons synthétiques par syllabe, pas une voix parlée.
+const GUIDE_VOICE = "regular";
 // Chaque partie commence par une salle de référence, puis une salle à comparer.
 const FIRST_ROOM_GUIDE = [
   "Study this room carefully. It is normal. Remember every detail.",
@@ -170,7 +165,9 @@ function configError() {
 function translateBlock(p, sourceChunk, targetChunk) { return plus(targetChunk, minus(p, sourceChunk)); }
 function translateEntrance(run, p) { return translateBlock(p, NO_EXIT.templates.entrance, run.targets[0]); }
 function translateExit(run, p) { return translateBlock(p, NO_EXIT.templates.exit, run.targets[2]); }
-function floorLabel(floor) { return String(Math.min(999, Math.max(1, floor))).padStart(3, "0"); }
+// Le premier étage interne est la salle de référence : affichée 000.
+function roomNumber(run) { return run.floor - 1; }
+function floorLabel(number) { return String(Math.min(999, Math.max(0, number))).padStart(3, "0"); }
 function updateFloorBoard(run) {
   const [x, y, z] = translateEntrance(run, NO_EXIT.floorBoard);
   try {
@@ -179,7 +176,7 @@ function updateFloorBoard(run) {
     const data = api.getBlockData(x, y, z) || {};
     const persisted = data.persisted || {};
     api.setBlockData(x, y, z, { ...data, persisted: { ...persisted,
-      shared: { ...(persisted.shared || {}), text: floorLabel(run.floor), textSize: 2 } } });
+      shared: { ...(persisted.shared || {}), text: floorLabel(roomNumber(run)), textSize: 2 } } });
   } catch (e) { try { api.log("NO EXIT | floor board : " + String(e)); } catch (_) {} }
 }
 function chooseOrigin(fixedLobby) {
@@ -352,7 +349,7 @@ function advance(id, run) {
 }
 // Chaque joueur reçoit son propre tutoriel à l'entrée réelle dans la salle.
 function maybeStartRoomGuide(id, run) {
-  const step = run.floor - 1;
+  const step = roomNumber(run);
   const seen = run.tutorials.get(id);
   if (!seen || step < 0 || step >= 2 || seen[step]) return;
   let pos;
@@ -385,7 +382,7 @@ function gameTick(ms) {
           const [x, y, z] = plus(roomOrigin, [16, 4, 16]);
           // Une erreur dans un événement personnalisé ne doit pas interrompre le jeu.
           try {
-            const cleanup = onRoomEvent(run.roomId, run.floor - 1, x, y, z, id);
+            const cleanup = onRoomEvent(run.roomId, roomNumber(run), x, y, z, id);
             if (typeof cleanup === "function") run.roomCleanup = cleanup;
           }
           catch (e) { try { api.log("NO EXIT | onRoomEvent : " + String(e)); } catch (_) {} }
@@ -396,7 +393,7 @@ function gameTick(ms) {
           for (const member of run.members) {
             api.setPosition(member, translateEntrance(run, NO_EXIT.elevatorSpawn));
             showButtonArrows(member, run);
-            msg(member, [part("Floor " + run.floor, "accent"), part(" — explore the room.")]);
+            msg(member, [part("Floor " + roomNumber(run), "accent"), part(" — explore the room.")]);
           }
         }
       }
