@@ -70,6 +70,7 @@ Les coordonnées de chunks ci-dessous sont celles des modèles originaux ; un ch
 | Couloir / ascenseur de sortie | chunk `[-1, 1, 0]` |
 | Salles alternatives | chunks `[2, 1, 0]` à `[29, 1, 0]` inclus |
 | Apparition dans l'ascenseur | bloc `[29, 35, 17]` |
+| Board du numéro d’étage | bloc `[1, 38, 16]` |
 | Bouton « anomalie » | bloc `[28, 36, 14]` |
 | Bouton « aucune anomalie » | bloc `[-29, 36, 18]` |
 
@@ -92,8 +93,9 @@ Les modèles sont renseignés en **coordonnées de chunks**, comme ci-dessus. La
 - Les interactions alternatives avec les lits sont bloquées ; l’ouverture et la fermeture des trappes sont refusées via `onPlayerChangeBlock`, sans bloquer leur pose ou leur destruction, ni la Bedrock ou les autres blocs. La documentation Bloxd signale que certains comportements prédits par le client peuvent nécessiter un essai en jeu.
 - Le PvP est désactivé dans tout le lobby : les dégâts causés par un joueur à un autre sont bloqués. Cela ne désactive pas les autres sources de dégâts.
 - Deux indicateurs de direction personnels pointent vers le centre des boutons : rouge `#F4513B` pour signaler une anomalie et vert `#93EA61` pour indiquer qu’il n’y en a pas. Ils disparaissent à la fin de la partie. Bloxd les affiche comme des chevrons en bord d’écran ou des points quand la cible est visible.
+- La board dans l’ascenseur d’entrée affiche le numéro d’étage de `001` à `999` en taille 2. Sa position dans le modèle `[1, 38, 16]` est translatée vers chaque partie (dans `no_exit-v1` : `[4097, 998, 4112]`). Le numéro est mis à jour après la copie vérifiée ; les autres données de la board sont conservées. Sans board à cet emplacement, une erreur est journalisée et la partie continue. Au-delà de 999, l’affichage reste à `999` sans terminer la partie : les conditions de victoire restent à définir. La mise à jour réelle est à vérifier dans Bloxd.
 - La première salle est toujours normale. Une réponse valide prépare l'étage suivant et ramène le joueur dans le premier ascenseur ; seule la salle centrale est remplacée.
-- Aux étages suivants : 34 % salle normale et 66 % salle alternative, tirée uniformément parmi les anomalies actives. Si la liste est vide, la salle normale est utilisée à chaque fois.
+- Aux étages suivants : 42 % salle normale et 58 % salle alternative, tirée uniformément parmi les anomalies actives. Si la liste est vide, la salle normale est utilisée à chaque fois.
 - La réponse est comparée au type de la salle. Une bonne réponse mène tout le groupe à l’étage suivant. Une mauvaise réponse termine la partie et renvoie tous les membres au spawn `[16, 3, 3]` ; ils peuvent recommencer depuis la réception. Les conditions de victoire restent à définir.
 - Les chunks source et destination sont demandés via `getBlock` avant `copyChunk`. Le code cherche un bloc témoin dans le modèle, met temporairement le bloc correspondant à l'air **dans la destination**, puis vérifie sa recopie. La recherche est limitée à 64 lectures par tick et ne modifie jamais les modèles. Une source vide ou une copie échouée renvoie à l'accueil. Une salle sans bloc solide ou contenant seulement des blocs qui changent spontanément n'est pas un modèle fiable.
 - Les messages utilisent des segments stylés gris bleutés et blancs, sans préfixe textuel « NO EXIT ». Le NPC de réception est à 75 % de sa taille normale. L'apparence blanc/marron/gris de l'hôtel dépend des constructions.

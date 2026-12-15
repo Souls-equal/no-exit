@@ -6,7 +6,7 @@ const code = fs.readFileSync(process.env.NO_EXIT_TEST_CODE || 'src/worldCode.js'
 const key = p => p.join(',');
 const origin = p => p.map(n => Math.floor(n / 32) * 32);
 function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWorks = true, lobbyName = "public"} = {}) {
-  const cells = new Map(), copiedChunks = new Map(), positions = new Map(), copies = [], messages = [], styledMessages = [], scales = [], dialogues = [], logs = [], arrows = new Map(), arrowCalls = [], shopItems = new Map(), shopOpens = [], activePlayers = new Set();
+  const cells = new Map(), copiedChunks = new Map(), positions = new Map(), copies = [], messages = [], styledMessages = [], scales = [], dialogues = [], logs = [], arrows = new Map(), arrowCalls = [], shopItems = new Map(), shopOpens = [], activePlayers = new Set(), blockData = new Map(), boardWrites = [];
   const sources = new Set();
   for (let x = -1; x <= 29; x++) sources.add(key([x * 32,32,0]));
   function getBlock(x,y,z) {
@@ -14,7 +14,10 @@ function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWo
     const p = [x,y,z], cell = key(p), chunk = origin(p), c = key(chunk);
     if (cells.has(cell)) return cells.get(cell);
     const source = copiedChunks.get(c) || (sources.has(c) ? c : null);
-    if (source) return !sourceEmpty && x - chunk[0] === 16 && y - chunk[1] === 0 && z - chunk[2] === 16 ? 'Bedrock' : 'Air';
+    if (source) {
+      if (!sourceEmpty && source === '0,32,0' && x-chunk[0] === 1 && y-chunk[1] === 6 && z-chunk[2] === 16) return 'Board';
+      return !sourceEmpty && x - chunk[0] === 16 && y - chunk[1] === 0 && z - chunk[2] === 16 ? 'Bedrock' : 'Air';
+    }
     return 'Stone';
   }
   const api = {
@@ -44,12 +47,18 @@ function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWo
     getPosition: id => positions.get(id),
     attemptSpawnMob: (type,x,y,z) => { positions.set('npc',[x,y,z]); return 'npc'; }, setMobSetting() {}, despawnMob() {}, getBlock,
     setClientOption(id, option, value) { if (!dialogueWorks) throw Error("dialogue indisponible"); dialogues.push([id, option, value]); },
-    setBlock: (x,y,z,block) => cells.set(key([x,y,z]), block),
+    setBlock: (x,y,z,block) => { cells.set(key([x,y,z]), block); blockData.delete(key([x,y,z])); },
+    getBlockData: (x,y,z) => blockData.get(key([x,y,z])) || {},
+    setBlockData: (x,y,z,data) => {
+      const value=JSON.parse(JSON.stringify(data));
+      blockData.set(key([x,y,z]),value); boardWrites.push([[x,y,z],value]);
+    },
     copyChunk(from,to) {
       copies.push([Array.from(from), Array.from(to)]);
       if (copyWorks) {
         const dest = key(origin(to));
         for (const k of cells.keys()) if (key(origin(k.split(',').map(Number))) === dest) cells.delete(k);
+        for (const k of blockData.keys()) if (key(origin(k.split(',').map(Number))) === dest) blockData.delete(k);
         copiedChunks.set(dest,key(origin(from)));
       }
     },
@@ -58,7 +67,7 @@ function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWo
   const join=ctx.onPlayerJoin, leave=ctx.onPlayerLeave;
   ctx.onPlayerJoin=(id,...args)=>{ activePlayers.add(id); return join(id,...args); };
   ctx.onPlayerLeave=(id,...args)=>{ activePlayers.delete(id); return leave(id,...args); };
-  return {ctx, positions, copies, messages, styledMessages, scales, dialogues, logs, arrows, arrowCalls, shopItems, shopOpens, evalCode: str => vm.runInContext(str, ctx)};
+  return {ctx, positions, copies, messages, styledMessages, scales, dialogues, logs, arrows, arrowCalls, shopItems, shopOpens, blockData, boardWrites, evalCode: str => vm.runInContext(str, ctx)};
 }
 function ticks(ctx, n) { for (let i=0;i<n;i++) ctx.tick(50); }
 function click(ctx,id,pos) { ctx.onPlayerClick(id,false,...pos,'Button',null); }
@@ -149,9 +158,9 @@ test('le clic ailleurs ou dans le modèle original ne valide pas une réponse', 
   click(s.ctx,'p',[28,36,14]); click(s.ctx,'p',[0,0,0]); ticks(s.ctx, 5);
   assert.equal(s.evalCode('runs.get("p").floor'),1);
 });
-test('tirage : frontière 34 % et choix uniforme des anomalies', () => {
-  const s=setup(); s.evalCode('Math.random = () => 0.339'); assert.equal(s.evalCode('selectRoom().source[0]'),32);
-  s.evalCode('Math.random = () => 0.34'); assert.equal(s.evalCode('selectRoom().source[0]'),352);
+test('tirage : frontière 42 % et choix uniforme des anomalies', () => {
+  const s=setup(); s.evalCode('Math.random = () => 0.419999'); assert.equal(s.evalCode('selectRoom().source[0]'),32);
+  s.evalCode('Math.random = () => 0.42'); assert.equal(s.evalCode('selectRoom().source[0]'),416);
   s.evalCode('Math.random = () => 0.99'); assert.equal(s.evalCode('selectRoom().source[0]'),928);
   s.evalCode('NO_EXIT.templates.anomalies = []'); assert.equal(s.evalCode('selectRoom().source[0]'),32);
 });
@@ -744,4 +753,53 @@ test('changement de bloc : ouverture et fermeture des trappes refusées sans blo
   assert.equal(change('Bedrock','Stone'),undefined);
   assert.equal(change(null,'Maple Trapdoor'),undefined);
   assert.equal(change('Maple Trapdoor',undefined),undefined);
+});
+
+test('board fixe : 001 puis 002 après copie, réinitialisée au redémarrage', () => {
+  const s=setup({lobbyName:'no_exit-v1'}); start(s);
+  assert.deepEqual(s.boardWrites, [[[4097,998,4112],{persisted:{shared:{text:'001',textSize:2}}}]]);
+  s.evalCode('NO_EXIT.normalChance = 1');
+  click(s.ctx,'p',exitButton(s.copies[0][1]));
+  assert.equal(s.boardWrites.length,1); // pas d'avance avant la copie vérifiée
+  ticks(s.ctx,10);
+  assert.deepEqual(s.boardWrites.at(-1),[[4097,998,4112],{persisted:{shared:{text:'002',textSize:2}}}]);
+  s.ctx.onPlayerLeave('p'); start(s,'q');
+  assert.deepEqual(s.boardWrites.at(-1),[[4097,998,4112],{persisted:{shared:{text:'001',textSize:2}}}]);
+});
+test('affichage à trois chiffres jusqu’à 999, sans condition de victoire implicite', () => {
+  const s=setup();
+  for (const [floor,text] of [[1,'001'],[9,'009'],[10,'010'],[99,'099'],[100,'100'],[999,'999'],[1000,'999']])
+    assert.equal(s.evalCode(`floorLabel(${floor})`),text);
+  start(s); s.evalCode('NO_EXIT.normalChance = 1; runs.get("p").floor = 9');
+  click(s.ctx,'p',exitButton(s.copies[0][1])); ticks(s.ctx,10);
+  assert.equal(s.boardWrites.at(-1)[1].persisted.shared.text,'010');
+});
+test('board translatée par partie et partagée une seule fois par le groupe', () => {
+  const s=setup(); createGroup(s); shopAction(s,'p','start'); ticks(s.ctx,25);
+  const entrance=s.copies[0][1], board=translated(entrance,[1,38,16]);
+  assert.deepEqual(s.boardWrites.map(w=>w[0]),[board]);
+  start(s,'r'); const other=s.copies[3][1], otherBoard=translated(other,[1,38,16]);
+  assert.deepEqual(s.boardWrites.at(-1)[0],otherBoard); assert.notDeepEqual(board,otherBoard);
+  click(s.ctx,'q',exitButton(entrance)); ticks(s.ctx,10);
+  assert.equal(s.blockData.get(key(board)).persisted.shared.text,'002');
+  assert.equal(s.blockData.get(key(otherBoard)).persisted.shared.text,'001');
+  assert.equal(s.boardWrites.length,3);
+});
+test('la mise à jour conserve les autres données de la board et remplace la taille du texte', () => {
+  const s=setup(); start(s); const board=s.boardWrites[0][0];
+  s.blockData.set(key(board),{custom:'keep',persisted:{other:7,shared:{text:'old',textSize:1,color:'white'}}});
+  click(s.ctx,'p',exitButton(s.copies[0][1])); ticks(s.ctx,10);
+  assert.deepEqual(s.blockData.get(key(board)),{custom:'keep',persisted:{other:7,shared:{text:'002',textSize:2,color:'white'}}});
+});
+test('board absente ou API indisponible : pas de modification d’un autre bloc et partie jouable', () => {
+  const missing=setup(); const oldGet=missing.ctx.api.getBlock;
+  missing.ctx.api.getBlock=(x,y,z) => {
+    if (((x%32)+32)%32===1 && ((y%32)+32)%32===6 && ((z%32)+32)%32===16) return 'Stone';
+    return oldGet(x,y,z);
+  };
+  start(missing); assert.equal(missing.boardWrites.length,0); assert.equal(missing.evalCode('runs.get("p").state'),'playing');
+  assert.match(missing.logs.join(' '),/floor board missing/);
+  const failed=setup(); failed.ctx.api.setBlockData=()=>{throw Error('unavailable');}; start(failed);
+  assert.equal(failed.evalCode('runs.get("p").state'),'playing'); assert.match(failed.logs.join(' '),/floor board.*unavailable/);
+  const copyFailed=setup({copyWorks:false}); start(copyFailed); assert.equal(copyFailed.boardWrites.length,0);
 });

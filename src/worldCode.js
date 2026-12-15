@@ -17,7 +17,9 @@ const NO_EXIT = {
   elevatorSpawn: [29, 35, 17],
   anomalyButton: [28, 36, 14],
   normalButton: [-29, 36, 18],
-  normalChance: 0.34,
+  // Board dans le modèle du couloir d'entrée, translatée avec ce chunk.
+  floorBoard: [1, 38, 16],
+  normalChance: 0.42,
 };
 
 // ==================== TES ÉVÉNEMENTS DE SALLE ====================
@@ -160,12 +162,30 @@ function configError() {
   if (!blockVector(NO_EXIT.anomalyButton) || !same(chunkOrigin(NO_EXIT.anomalyButton), t.entrance) ||
       !blockVector(NO_EXIT.normalButton) || !same(chunkOrigin(NO_EXIT.normalButton), t.exit))
     return "The buttons must be in their respective chunks.";
+  if (!blockVector(NO_EXIT.floorBoard) || !same(chunkOrigin(NO_EXIT.floorBoard), t.entrance))
+    return "The floor board must be in the entrance chunk.";
   if (!(NO_EXIT.normalChance >= 0 && NO_EXIT.normalChance <= 1)) return "Invalid probability.";
   return null;
 }
 function translateBlock(p, sourceChunk, targetChunk) { return plus(targetChunk, minus(p, sourceChunk)); }
 function translateEntrance(run, p) { return translateBlock(p, NO_EXIT.templates.entrance, run.targets[0]); }
 function translateExit(run, p) { return translateBlock(p, NO_EXIT.templates.exit, run.targets[2]); }
+function floorLabel(floor) { return String(Math.min(999, Math.max(1, floor))).padStart(3, "0"); }
+function updateFloorBoard(run) {
+  const [x, y, z] = translateEntrance(run, NO_EXIT.floorBoard);
+  try {
+    const block = api.getBlock(x, y, z);
+    if (typeof block !== "string" || block.split("|")[0] !== "Board") {
+      api.log("NO EXIT | floor board missing at " + [x, y, z].join(", "));
+      return;
+    }
+    // Conserver les autres données persistantes et les réglages existants.
+    const data = api.getBlockData(x, y, z) || {};
+    const persisted = data.persisted || {};
+    api.setBlockData(x, y, z, { ...data, persisted: { ...persisted,
+      shared: { ...(persisted.shared || {}), text: floorLabel(run.floor), textSize: 2 } } });
+  } catch (e) { try { api.log("NO EXIT | floor board : " + String(e)); } catch (_) {} }
+}
 function chooseOrigin(fixedLobby) {
   const t = NO_EXIT.templates;
   const offsets = LAYOUT_OFFSETS;
@@ -375,6 +395,7 @@ function gameTick(ms) {
           catch (e) { try { api.log("NO EXIT | onRoomEvent : " + String(e)); } catch (_) {} }
           // L'événement peut lui-même terminer la partie ou déconnecter le joueur.
           if (!run.members.size) { cleanupRoom(run); continue; }
+          updateFloorBoard(run);
           run.state = "playing";
           for (const member of run.members) {
             api.setPosition(member, translateEntrance(run, NO_EXIT.elevatorSpawn));
