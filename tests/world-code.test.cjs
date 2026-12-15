@@ -709,3 +709,15 @@ test('réinitialisation après rechargement : les éléments périmés sont reti
   s.evalCode('knownShopPlayers.clear()'); ticks(s.ctx,1);
   assert.equal(s.shopItems.get('p').size,0);
 });
+
+test('le PvP est bloqué partout sans modifier les dégâts infligés aux mobs', () => {
+  const s=setup();
+  assert.equal(s.ctx.onPlayerDamagingOtherPlayer('p','q',10,'Sword'), 'preventDamage');
+  // La source peut être un ancien joueur : Bloxd utilise alors la victime comme attaquant.
+  assert.equal(s.ctx.onPlayerDamagingOtherPlayer('q','q',10,'Spikes',null,'departed'), 'preventDamage');
+  s.ctx.onPlayerJoin('p');
+  assert.equal(s.ctx.onPlayerDamagingMob('p','npc'), 'preventDamage');
+  assert.equal(s.ctx.onPlayerDamagingMob('p','other-mob'), undefined);
+  start(s,'q');
+  assert.equal(s.ctx.onPlayerDamagingOtherPlayer('p','q',10,'Arrow'), 'preventDamage');
+});
