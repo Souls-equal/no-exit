@@ -6,7 +6,7 @@ const code = fs.readFileSync(process.env.NO_EXIT_TEST_CODE || 'src/worldCode.js'
 const key = p => p.join(',');
 const origin = p => p.map(n => Math.floor(n / 32) * 32);
 function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWorks = true, lobbyName = "public"} = {}) {
-  const cells = new Map(), copiedChunks = new Map(), positions = new Map(), copies = [], messages = [], styledMessages = [], scales = [], dialogues = [], logs = [], arrows = new Map(), arrowCalls = [];
+  const cells = new Map(), copiedChunks = new Map(), positions = new Map(), copies = [], messages = [], styledMessages = [], scales = [], dialogues = [], logs = [], arrows = new Map(), arrowCalls = [], shopItems = new Map(), shopOpens = [], activePlayers = new Set();
   const sources = new Set();
   for (let x = -1; x <= 29; x++) sources.add(key([x * 32,32,0]));
   function getBlock(x,y,z) {
@@ -20,6 +20,18 @@ function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWo
   const api = {
     sendMessage: (id, m) => { styledMessages.push([id, m]); messages.push([id, m.map(p => p.str).join('')]); },
     getLobbyName: () => lobbyName,
+    createShopItemForPlayer(id, category, item, value) {
+      if (!shopItems.has(id)) shopItems.set(id, new Map());
+      shopItems.get(id).set(category + ':' + item, value);
+    },
+    configureShopCategoryForPlayer() {},
+    resetShopItemForPlayer(id, category, item) { shopItems.get(id)?.delete(category + ':' + item); },
+    getPlayerIds: () => [...activePlayers],
+    openShop(id, toggle, category) {
+      const wasOpen = shopOpens.includes(id);
+      if (toggle && wasOpen) { shopOpens.splice(shopOpens.indexOf(id), 1); ctx.onPlayerToggledShopMenu(id,false); }
+      else if (!wasOpen) { shopOpens.push(id); ctx.onPlayerToggledShopMenu(id,true); }
+    },
     setLifeformScale: (id, scale) => scales.push([id, scale]),
     setDirectionArrow(player, id, pos, text, distance, style) {
       if (!arrows.has(player)) arrows.set(player, new Map());
@@ -30,7 +42,7 @@ function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWo
     log: value => logs.push(value),
     setPosition: (id, pos) => positions.set(id, Array.from(pos)),
     getPosition: id => positions.get(id),
-    attemptSpawnMob: () => 'npc', setMobSetting() {}, despawnMob() {}, getBlock,
+    attemptSpawnMob: (type,x,y,z) => { positions.set('npc',[x,y,z]); return 'npc'; }, setMobSetting() {}, despawnMob() {}, getBlock,
     setClientOption(id, option, value) { if (!dialogueWorks) throw Error("dialogue indisponible"); dialogues.push([id, option, value]); },
     setBlock: (x,y,z,block) => cells.set(key([x,y,z]), block),
     copyChunk(from,to) {
@@ -43,11 +55,15 @@ function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWo
     },
   };
   const ctx = vm.createContext({api, Math: Object.create(Math)}); vm.runInContext(code, ctx);
-  return {ctx, positions, copies, messages, styledMessages, scales, dialogues, logs, arrows, arrowCalls, evalCode: str => vm.runInContext(str, ctx)};
+  const join=ctx.onPlayerJoin, leave=ctx.onPlayerLeave;
+  ctx.onPlayerJoin=(id,...args)=>{ activePlayers.add(id); return join(id,...args); };
+  ctx.onPlayerLeave=(id,...args)=>{ activePlayers.delete(id); return leave(id,...args); };
+  return {ctx, positions, copies, messages, styledMessages, scales, dialogues, logs, arrows, arrowCalls, shopItems, shopOpens, evalCode: str => vm.runInContext(str, ctx)};
 }
 function ticks(ctx, n) { for (let i=0;i<n;i++) ctx.tick(50); }
 function click(ctx,id,pos) { ctx.onPlayerClick(id,false,...pos,'Button',null); }
-function start(s,id='p') { s.ctx.onPlayerJoin(id); s.ctx.onPlayerClick(id,false,0,0,0,null,'npc'); ticks(s.ctx, 25); }
+function solo(ctx,id) { ctx.api.setPosition(id,[19.5,3,21.5]); ctx.onPlayerClick(id,false,0,0,0,null,'npc'); ctx.onPlayerBoughtShopItem(id,'no-exit-play','solo',null); }
+function start(s,id='p') { s.ctx.onPlayerJoin(id); solo(s.ctx,id); ticks(s.ctx, 25); }
 function translated(origin, position) { return origin.map((n,i) => n + position[i] - [0,32,0][i]); }
 function exitButton(origin) { return origin.map((n,i) => n + [-61,4,18][i]); }
 function enterRoom(s,id='p') {
@@ -107,7 +123,7 @@ test('fausse anomalie : retour au spawn, partie annulée et redémarrage possibl
   assert.deepEqual(s.positions.get('p'),[16,3,3]);
   assert.equal(s.evalCode('runs.has("p")'),false);
   ticks(s.ctx,30); assert.equal(s.copies.length,3);
-  s.ctx.onPlayerClick('p',false,0,0,0,null,'npc'); ticks(s.ctx,25);
+  solo(s.ctx,'p'); ticks(s.ctx,25);
   assert.equal(s.evalCode('runs.get("p").floor'),1);
   assert.equal(s.copies.length,6);
 });
@@ -156,7 +172,7 @@ test('modèle vide : recherche bornée, aucune copie', () => {
 });
 test('déconnexion et coexistence de plusieurs parties', () => {
   const s=setup(); s.ctx.onPlayerJoin('p'); s.ctx.onPlayerJoin('q');
-  s.ctx.onPlayerClick('p',false,0,0,0,null,'npc'); s.ctx.onPlayerClick('q',false,0,0,0,null,'npc');
+  solo(s.ctx,'p'); solo(s.ctx,'q');
   assert.equal(s.evalCode('runs.size'),2);
   assert.equal(s.evalCode('[...runs.values()][0].targets.some(p => [...runs.values()][1].targets.some(q => same(p,q)))'),false);
   s.ctx.onPlayerLeave('p'); ticks(s.ctx,25); assert.equal(s.evalCode('runs.size'),1); assert.equal(s.copies.length,3);
@@ -166,7 +182,7 @@ test('déconnexion et coexistence de plusieurs parties', () => {
 test('tutoriel en deux étapes : uniquement en entrant dans les deux premières salles', () => {
   const s=setup(); s.ctx.onPlayerJoin('p');
   assert.equal(s.dialogues.length,0); // aucun tutoriel au lobby
-  s.ctx.onPlayerClick('p',false,0,0,0,null,'npc'); ticks(s.ctx,25);
+  solo(s.ctx,'p'); ticks(s.ctx,25);
   assert.equal(s.dialogues.length,0); // ni dans l'ascenseur de départ
   const entrance=s.copies[0][1];
   enterRoom(s);
@@ -233,7 +249,7 @@ test('tutoriel non répété dans une salle, mais rejoué à chaque nouvelle par
   s.positions.set('p',translated(entrance,[29,35,17])); ticks(s.ctx,2); enterRoom(s);
   assert.equal(s.dialogues.length,count);
   click(s.ctx,'p',translated(entrance,[28,36,14]));
-  s.ctx.onPlayerClick('p',false,0,0,0,null,'npc'); ticks(s.ctx,25);
+  solo(s.ctx,'p'); ticks(s.ctx,25);
   const countBefore=s.dialogues.length;
   assert.equal(s.evalCode('runs.get("p").floor'),1);
   assert.equal(s.evalCode('guides.has("p")'),false); // pas encore entré
@@ -296,7 +312,7 @@ test('identifiants des anomalies restent stables si une entrée est retirée', (
 test('événement indépendant par joueur et absent en cas de copie ratée ou déconnexion', () => {
   const s=setup(), events=[]; s.ctx.onRoomEvent=(...args) => events.push(args);
   s.ctx.onPlayerJoin('p'); s.ctx.onPlayerJoin('q');
-  s.ctx.onPlayerClick('p',false,0,0,0,null,'npc'); s.ctx.onPlayerClick('q',false,0,0,0,null,'npc');
+  solo(s.ctx,'p'); solo(s.ctx,'q');
   s.ctx.onPlayerLeave('p'); ticks(s.ctx,25);
   assert.equal(events.length,1); assert.equal(events[0][5],'q');
   const bad=setup({copyWorks:false}), failures=[]; bad.ctx.onRoomEvent=(...args) => failures.push(args);
@@ -312,14 +328,14 @@ test('une erreur de code personnalisé est journalisée sans annuler la partie',
 test('les identifiants d’anomalie dupliqués sont refusés', () => {
   const s=setup();
   s.evalCode('NO_EXIT.templates.anomalies[1].id = NO_EXIT.templates.anomalies[0].id');
-  s.ctx.onPlayerJoin('p'); s.ctx.onPlayerClick('p',false,0,0,0,null,'npc'); ticks(s.ctx,10);
+  s.ctx.onPlayerJoin('p'); solo(s.ctx,'p'); ticks(s.ctx,10);
   assert.equal(s.copies.length,0); assert.match(s.messages.at(-1)[1],/unique numeric ID/);
 });
 
 test('nettoyage du mob à chaque changement de salle, avant la copie suivante', () => {
   const s=setup(), spawned=[], despawned=[];
   s.ctx.api.attemptSpawnMob = (type,x,y,z,opts) => {
-    if (opts.name === 'Reception') return 'npc';
+    if (opts.name === 'Reception') { s.positions.set('npc',[x,y,z]); return 'npc'; }
     const id='mob'+spawned.length; spawned.push({id, pos:[x,y,z]}); return id;
   };
   s.ctx.api.despawnMob = id => despawned.push(id);
@@ -361,9 +377,9 @@ test('fin de partie pendant onRoomEvent nettoie aussi la ressource retournée', 
     s.ctx.onPlayerLeave(id);
     return () => count++;
   };
-  s.ctx.onPlayerJoin('p'); s.ctx.onPlayerClick('p',false,0,0,0,null,'npc'); ticks(s.ctx,25);
+  s.ctx.onPlayerJoin('p'); solo(s.ctx,'p'); ticks(s.ctx,25);
   assert.equal(count,1); assert.equal(s.evalCode('runs.size'),0);
-  assert.deepEqual(s.positions.get('p'),[16,3,3]);
+  assert.deepEqual(s.positions.get('p'),[19.5,3,21.5]);
 });
 test('le nettoyage est exécuté une seule fois même en cas de réentrance', () => {
   const s=setup(); let count=0;
@@ -390,7 +406,7 @@ test('la salle est toujours entre les couloirs et seule elle change à l’étag
 
 test('les messages de jeu et la réception sont en anglais', () => {
   const s=setup(), npc=[];
-  s.ctx.api.attemptSpawnMob=(type,x,y,z,opts) => { npc.push(opts.name); return 'npc'; };
+  s.ctx.api.attemptSpawnMob=(type,x,y,z,opts) => { npc.push(opts.name); s.positions.set('npc',[x,y,z]); return 'npc'; };
   start(s);
   assert.equal(npc[0], 'Reception');
   assert.match(s.messages[0][1], /Welcome.*receptionist.*\/guide/);
@@ -411,7 +427,7 @@ test('les erreurs de configuration visibles par le joueur sont en anglais', () =
   ];
   for (const [change, expected] of cases) {
     const s=setup(); s.evalCode(change); s.ctx.onPlayerJoin('p');
-    s.ctx.onPlayerClick('p',false,0,0,0,null,'npc');
+    solo(s.ctx,'p');
     assert.match(s.messages.at(-1)[1],expected);
     assert.equal(s.copies.length,0);
   }
@@ -431,12 +447,12 @@ test('no_exit-v1 : zone fixe contenant Y=1000 et réutilisée après chaque part
 });
 test('no_exit-v1 : une partie à la fois, sans écraser celle en cours', () => {
   const s=setup({lobbyName:'no_exit-v1'}); start(s,'p');
-  s.ctx.onPlayerJoin('q'); s.ctx.onPlayerClick('q',false,0,0,0,null,'npc'); ticks(s.ctx,25);
+  s.ctx.onPlayerJoin('q'); solo(s.ctx,'q'); ticks(s.ctx,25);
   assert.equal(s.copies.length,3); assert.equal(s.evalCode('runs.has("p")'),true);
   assert.equal(s.evalCode('runs.has("q")'),false);
-  assert.deepEqual(s.positions.get('q'),[16,3,3]);
+  assert.deepEqual(s.positions.get('q'),[19.5,3,21.5]);
   assert.match(s.messages.at(-1)[1],/test area is in use/i);
-  s.ctx.onPlayerLeave('p'); s.ctx.onPlayerClick('q',false,0,0,0,null,'npc'); ticks(s.ctx,25);
+  s.ctx.onPlayerLeave('p'); solo(s.ctx,'q'); ticks(s.ctx,25);
   assert.equal(s.copies.length,6); assert.equal(s.evalCode('runs.has("q")'),true);
 });
 test('un lobby différent garde les positions aléatoires sans recouvrement', () => {
@@ -448,13 +464,13 @@ test('un lobby différent garde les positions aléatoires sans recouvrement', ()
 test('la zone fixe ne doit jamais écraser un modèle', () => {
   const s=setup({lobbyName:'no_exit-v1'});
   s.evalCode('NO_EXIT.templates.room = [4096,992,4096]');
-  s.ctx.onPlayerJoin('p'); s.ctx.onPlayerClick('p',false,0,0,0,null,'npc'); ticks(s.ctx,10);
+  s.ctx.onPlayerJoin('p'); solo(s.ctx,'p'); ticks(s.ctx,10);
   assert.equal(s.copies.length,0); assert.equal(s.evalCode('runs.size'),0);
   assert.match(s.messages.at(-1)[1],/test area overlaps a template/);
 });
 test('si le lobby ne peut pas être identifié aucune zone aléatoire n’est écrite', () => {
   const s=setup(); s.ctx.api.getLobbyName=() => { throw Error('unavailable'); };
-  s.ctx.onPlayerJoin('p'); s.ctx.onPlayerClick('p',false,0,0,0,null,'npc'); ticks(s.ctx,10);
+  s.ctx.onPlayerJoin('p'); solo(s.ctx,'p'); ticks(s.ctx,10);
   assert.equal(s.copies.length,0); assert.equal(s.evalCode('runs.size'),0);
   assert.match(s.messages.at(-1)[1],/Could not identify the lobby/);
 });
@@ -481,11 +497,11 @@ test('messages avec segments stylés et sans préfixe NO EXIT', () => {
 
 test('la défaite libère immédiatement la zone de test pour un autre joueur', () => {
   const s=setup({lobbyName:'no_exit-v1'}); start(s,'p');
-  s.ctx.onPlayerJoin('q'); s.ctx.onPlayerClick('q',false,0,0,0,null,'npc');
+  s.ctx.onPlayerJoin('q'); solo(s.ctx,'q');
   assert.equal(s.evalCode('runs.has("q")'),false);
   click(s.ctx,'p',translated(s.copies[0][1],[28,36,14]));
   assert.equal(s.evalCode('runs.has("p")'),false);
-  s.ctx.onPlayerClick('q',false,0,0,0,null,'npc'); ticks(s.ctx,25);
+  solo(s.ctx,'q'); ticks(s.ctx,25);
   assert.equal(s.evalCode('runs.has("q")'),true);
   assert.deepEqual(s.copies[3][1],[4096,992,4096]);
 });
@@ -527,4 +543,169 @@ test('une API de flèches indisponible ne bloque pas le jeu', () => {
   start(s); assert.equal(s.evalCode('runs.get("p").state'),'playing');
   click(s.ctx,'p',translated(s.copies[0][1],[28,36,14]));
   assert.equal(s.evalCode('runs.has("p")'),false);
+});
+
+const shopAction = (s, player, action, input) => s.ctx.onPlayerBoughtShopItem(player, 'no-exit-play', action, null, input);
+const openReception = (s, player) => { s.positions.set(player,[19.5,3,21.5]); s.ctx.onPlayerClick(player,false,0,0,0,null,'npc'); };
+function createGroup(s) {
+  s.ctx.onPlayerJoin('p'); s.ctx.onPlayerJoin('q');
+  openReception(s,'p'); shopAction(s,'p','create');
+  openReception(s,'q'); shopAction(s,'q','join','Party #1');
+}
+test('le clic sur la réception ouvre un shop gratuit, sans démarrer de partie', () => {
+  const s=setup(); s.ctx.onPlayerJoin('p'); openReception(s,'p');
+  assert.deepEqual(s.shopOpens,['p']); assert.equal(s.evalCode('runs.size'),0); assert.equal(s.copies.length,0);
+  const solo=s.shopItems.get('p').get('no-exit-play:solo');
+  assert.equal(solo.canBuy,true); assert.equal(solo.hidden,false); assert.equal(solo.cost,undefined);
+  assert.equal(s.shopItems.get('p').get('no-exit-play:create').hidden,false);
+  shopAction(s,'p','solo'); ticks(s.ctx,25);
+  assert.equal(s.evalCode('runs.get("p").state'),'playing'); assert.equal(s.shopOpens.length,0);
+});
+test('salon créé, rejoint puis lancé par l’hôte : un seul monde et une progression commune', () => {
+  const s=setup(); createGroup(s);
+  assert.equal(s.evalCode('parties.get(1).members.size'),2);
+  assert.equal(s.shopItems.get('p').get('no-exit-play:start').hidden,false);
+  assert.equal(s.shopItems.get('q').get('no-exit-play:waiting').hidden,false);
+  shopAction(s,'q','start'); assert.equal(s.evalCode('runs.size'),0);
+  shopAction(s,'p','start'); ticks(s.ctx,25);
+  assert.equal(s.evalCode('runs.get("p") === runs.get("q")'),true);
+  assert.equal(s.copies.length,3); assert.deepEqual(s.positions.get('p'),s.positions.get('q'));
+  assert.equal(s.shopOpens.length,0); assert.equal(s.evalCode('parties.size'),0);
+  assert.equal(s.arrows.get('p').size,2); assert.equal(s.arrows.get('q').size,2);
+  const entrance=s.copies[0][1];
+  s.evalCode('NO_EXIT.normalChance = 0; Math.random = () => 0.2');
+  const messages=s.messages.length;
+  click(s.ctx,'q',exitButton(entrance));
+  assert.equal(s.evalCode('runs.get("p").floor'),2);
+  assert.equal(s.evalCode('runs.get("q").state'),'loading');
+  assert.deepEqual(s.positions.get('p'),s.positions.get('q'));
+  assert.equal(s.messages.slice(messages).filter(([,m])=>m.includes('Correct answer')).length,2);
+  click(s.ctx,'p',exitButton(entrance)); ticks(s.ctx,10);
+  assert.equal(s.copies.length,4); assert.equal(s.evalCode('runs.get("p").floor'),2);
+  click(s.ctx,'p',exitButton(entrance)); // anomalie manquée, tous perdent
+  assert.equal(s.evalCode('runs.size'),0);
+  assert.deepEqual(s.positions.get('p'),[16,3,3]); assert.deepEqual(s.positions.get('q'),[16,3,3]);
+  assert.equal(s.arrows.get('p').size,0); assert.equal(s.arrows.get('q').size,0);
+  assert.equal(s.messages.filter(([,m])=>m.includes('Wrong answer')).length,2);
+});
+test('tutoriel individuel et événement de salle unique pour une partie en groupe', () => {
+  const s=setup(); createGroup(s); let calls=[]; s.ctx.onRoomEvent=(...args) => { calls.push(args); };
+  shopAction(s,'p','start'); ticks(s.ctx,25);
+  assert.equal(calls.length,1); assert.equal(calls[0][5],'p');
+  enterRoom(s,'p'); assert.ok(s.dialogues.some(([id,,v])=>id==='p' && v?.line?.includes('Study this room')));
+  assert.ok(!s.dialogues.some(([id,,v])=>id==='q' && v?.line?.includes('Study this room')));
+  enterRoom(s,'q'); assert.ok(s.dialogues.some(([id,,v])=>id==='q' && v?.line?.includes('Study this room')));
+  click(s.ctx,'q',exitButton(s.copies[0][1])); ticks(s.ctx,10);
+  assert.equal(calls.length,2); assert.equal(calls[1][1],1);
+});
+test('départ de l’hôte en attente : transfert, refus des sélections périmées', () => {
+  const s=setup(); createGroup(s); s.ctx.onPlayerLeave('p');
+  assert.equal(s.evalCode('parties.get(1).host'),'q');
+  assert.equal(s.shopItems.get('q').get('no-exit-play:start').hidden,false);
+  s.ctx.onPlayerJoin('r'); openReception(s,'r');
+  shopAction(s,'q','start'); ticks(s.ctx,25);
+  shopAction(s,'r','join','Party #1');
+  assert.equal(s.evalCode('playerParty.has("r")'),false);
+  assert.match(s.messages.at(-1)[1],/no longer available/);
+  assert.equal(s.evalCode('runs.size'),1);
+});
+test('un joueur quitte une partie partagée sans supprimer la salle des autres', () => {
+  const s=setup(); createGroup(s); let cleans=0; s.ctx.onRoomEvent=()=>()=>{cleans++;};
+  shopAction(s,'p','start'); ticks(s.ctx,25); s.ctx.onPlayerLeave('p');
+  assert.equal(s.evalCode('runs.has("q")'),true); assert.equal(cleans,0);
+  click(s.ctx,'q',exitButton(s.copies[0][1])); ticks(s.ctx,10);
+  assert.equal(s.evalCode('runs.get("q").floor'),2); assert.equal(cleans,1);
+  s.ctx.onRespawnRequest('q'); assert.equal(cleans,2); assert.equal(s.evalCode('runs.size'),0);
+});
+test('la copie ratée renvoie tout le groupe et libère la zone fixe', () => {
+  const s=setup({lobbyName:'no_exit-v1',copyWorks:false}); createGroup(s); shopAction(s,'p','start'); ticks(s.ctx,50);
+  assert.equal(s.evalCode('runs.size'),0); assert.deepEqual(s.positions.get('p'),[16,3,3]); assert.deepEqual(s.positions.get('q'),[16,3,3]);
+  assert.equal(s.messages.filter(([,m])=>m.includes('chunk copy failed')).length,2);
+});
+test('un groupe partage la zone fixe sans permettre à une autre partie de l’écraser', () => {
+  const s=setup({lobbyName:'no_exit-v1'}); createGroup(s); shopAction(s,'p','start'); ticks(s.ctx,25);
+  s.ctx.onPlayerJoin('r'); solo(s.ctx,'r'); ticks(s.ctx,10);
+  assert.equal(s.copies.length,3); assert.equal(s.evalCode('runs.size'),2);
+  assert.match(s.messages.at(-1)[1],/test area is in use/);
+});
+
+test('deux groupes progressent indépendamment et un achat périmé est refusé', () => {
+  const s=setup(); createGroup(s);
+  s.ctx.onPlayerJoin('r'); s.ctx.onPlayerJoin('t'); openReception(s,'r'); shopAction(s,'r','create');
+  openReception(s,'t'); shopAction(s,'t','join','Party #2');
+  shopAction(s,'p','start'); shopAction(s,'r','start'); ticks(s.ctx,25);
+  assert.equal(s.copies.length,6);
+  assert.equal(s.evalCode('runs.get("p") === runs.get("q")'),true);
+  assert.equal(s.evalCode('runs.get("r") === runs.get("t")'),true);
+  assert.equal(s.evalCode('runs.get("p") === runs.get("r")'),false);
+  click(s.ctx,'p',translated(s.copies[0][1],[28,36,14]));
+  assert.equal(s.evalCode('runs.has("p") || runs.has("q")'),false);
+  assert.equal(s.evalCode('runs.get("r").floor'),1); assert.equal(s.evalCode('runs.get("t").floor'),1);
+  shopAction(s,'q','join','Party #2'); assert.equal(s.evalCode('runs.has("q")'),false);
+});
+test('l’échec du lancement conserve le groupe en attente', () => {
+  const s=setup({lobbyName:'no_exit-v1'}); start(s,'other'); createGroup(s);
+  shopAction(s,'p','start');
+  assert.equal(s.evalCode('parties.get(1).members.size'),2);
+  assert.equal(s.evalCode('runs.has("p") || runs.has("q")'),false);
+  assert.match(s.messages.at(-1)[1],/test area is in use/);
+  s.ctx.onPlayerLeave('other'); shopAction(s,'p','start'); ticks(s.ctx,25);
+  assert.equal(s.evalCode('runs.get("p") === runs.get("q")'),true);
+});
+test('un salon plein refuse les nouveaux membres et reste cohérent après un départ', () => {
+  const s=setup(); s.ctx.onPlayerJoin('p'); openReception(s,'p'); shopAction(s,'p','create');
+  for(let i=1;i<=15;i++) { const id='m'+i; s.ctx.onPlayerJoin(id); openReception(s,id); shopAction(s,id,'join','Party #1'); }
+  s.ctx.onPlayerJoin('extra'); openReception(s,'extra'); shopAction(s,'extra','join','Party #1');
+  assert.equal(s.evalCode('parties.get(1).members.size'),16);
+  assert.equal(s.evalCode('playerParty.has("extra")'),false);
+  assert.match(s.messages.at(-1)[1],/no longer available/);
+  shopAction(s,'m1','leave'); shopAction(s,'extra','join','Party #1');
+  assert.equal(s.evalCode('parties.get(1).members.size'),16);
+  assert.equal(s.evalCode('playerParty.has("extra")'),true);
+});
+
+test('le shop apparaît automatiquement à 4 blocs inclus et disparaît au-delà', () => {
+  const s=setup(); s.ctx.onPlayerJoin('p'); ticks(s.ctx,1);
+  assert.deepEqual(s.shopOpens,[]); assert.equal(s.shopItems.get('p')?.size || 0,0);
+  s.positions.set('p',[23.5,3,21.5]); ticks(s.ctx,1);
+  assert.deepEqual(s.shopOpens,['p']); assert.equal(s.shopItems.get('p').size,6);
+  s.positions.set('p',[23.501,3,21.5]); ticks(s.ctx,1);
+  assert.deepEqual(s.shopOpens,[]); assert.equal(s.shopItems.get('p').size,0);
+  shopAction(s,'p','solo'); assert.equal(s.evalCode('runs.size'),0);
+  // Même une tentative d'ouverture manuelle à distance est aussitôt refermée.
+  s.ctx.api.openShop('p',false); assert.deepEqual(s.shopOpens,[]);
+  assert.equal(s.shopItems.get('p').size,0);
+});
+test('proximité en trois dimensions, position actuelle du NPC et ouverture unique', () => {
+  const s=setup(); s.ctx.onPlayerJoin('p');
+  s.positions.set('p',[19.5,7,21.5]); ticks(s.ctx,1); assert.deepEqual(s.shopOpens,['p']);
+  s.ctx.api.openShop('p',true); assert.deepEqual(s.shopOpens,[]);
+  ticks(s.ctx,10); assert.deepEqual(s.shopOpens,[]); // fermeture volontaire respectée
+  s.positions.set('p',[19.5,7.01,21.5]); ticks(s.ctx,1);
+  assert.equal(s.shopItems.get('p').size,0);
+  s.positions.set('p',[19.5,7,21.5]); ticks(s.ctx,1); assert.deepEqual(s.shopOpens,['p']);
+  s.positions.set('npc',[30,3,21.5]); ticks(s.ctx,1);
+  assert.deepEqual(s.shopOpens,[]); assert.equal(s.shopItems.get('p').size,0);
+});
+test('la disparition du NPC ferme les shops et un retour permet de les rouvrir', () => {
+  const s=setup(); s.ctx.onPlayerJoin('p'); openReception(s,'p'); ticks(s.ctx,1);
+  s.ctx.onMobDespawned('npc'); ticks(s.ctx,1);
+  assert.deepEqual(s.shopOpens,[]); assert.equal(s.shopItems.get('p').size,0);
+  shopAction(s,'p','create'); assert.equal(s.evalCode('parties.size'),0);
+  ticks(s.ctx,42); assert.deepEqual(s.shopOpens,['p']);
+});
+test('début partagé : tous les shops et leurs éléments sont retirés immédiatement', () => {
+  const s=setup(); createGroup(s);
+  shopAction(s,'p','start');
+  assert.deepEqual(s.shopOpens,[]);
+  for (const id of ['p','q']) assert.equal(s.shopItems.get(id).size,0);
+  // Aucune action tardive ne doit créer une nouvelle partie ou un salon.
+  shopAction(s,'q','create'); assert.equal(s.evalCode('parties.size'),0);
+  ticks(s.ctx,25); assert.deepEqual(s.shopOpens,[]);
+});
+test('réinitialisation après rechargement : les éléments périmés sont retirés même sans onPlayerJoin', () => {
+  const s=setup(); s.ctx.onPlayerJoin('p');
+  s.shopItems.set('p',new Map([['no-exit-play:solo',{}],['no-exit-play:create',{}]]));
+  s.evalCode('knownShopPlayers.clear()'); ticks(s.ctx,1);
+  assert.equal(s.shopItems.get('p').size,0);
 });

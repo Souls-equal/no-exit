@@ -1,20 +1,38 @@
 # NO EXIT — Bloxd.io
 
-Base de World Code pour un hôtel à anomalies, inspirée du principe de copie de chunks de Dungeon Break. Chaque joueur lance sa propre partie en cliquant sur la réception.
+Base de World Code pour un hôtel à anomalies, inspirée du principe de copie de chunks de Dungeon Break. Un shop gratuit s’ouvre à proximité du NPC de réception pour lancer une partie solo ou créer et rejoindre un groupe.
 
 ## Installer et tester
 
 1. Dans un **monde de test**, copie [`world-code/worldCode.js`](world-code/worldCode.js), la version compressée prête à l’emploi, dans le World Code Bloxd (`F8`), puis sauvegarde.
-2. À la connexion, le joueur arrive en `[16, 3, 3]`. Clique sur le NPC « Reception » à `[19.5, 3, 21.5]`, créé par le code.
-3. Explore la première salle, puis clique sur le bouton « anomalie » dans l'ascenseur d'entrée ou sur le bouton « aucune anomalie » dans l'ascenseur de sortie.
+2. À la connexion, le joueur arrive en `[16, 3, 3]`. Approche-toi à 4 blocs ou moins du NPC « Reception » à `[19.5, 3, 21.5]` pour ouvrir le shop automatiquement.
+3. Dans le menu, choisis **Play solo**, ou crée un salon avec **Create a party**. Les autres joueurs du même lobby choisissent **Join a party** et le numéro du salon ; l’hôte lance la partie avec **Start party**.
+4. Explorez la première salle, puis cliquez sur le bouton « anomalie » dans l'ascenseur d'entrée ou sur « aucune anomalie » dans l'ascenseur de sortie.
 
-Les coordonnées et le comportement des boutons doivent encore être **validés en jeu**. Le code interprète chaque bouton comme un bloc cliquable aux coordonnées fournies ; aucun bloc ni aucun bâtiment n'est créé par le code. Si le NPC n'apparaît pas, vérifie les protections et la limite de mobs. Quitter ou mourir termine la partie. Les parties ne survivent pas à un redémarrage du World Code.
+Les coordonnées et le comportement des boutons doivent encore être **validés en jeu**. Le code interprète chaque bouton comme un bloc cliquable aux coordonnées fournies ; aucun bloc ni aucun bâtiment n'est créé par le code. Si le NPC n'apparaît pas, vérifie les protections et la limite de mobs. Quitter ou demander un respawn retire le joueur de la partie ; elle continue pour les autres membres et se termine quand le dernier part. Les parties ne survivent pas à un redémarrage du World Code. Le shop et le multijoueur restent à valider dans Bloxd.
 
 **Attention :** chaque partie écrase trois chunks entiers. Dans les lobbies autres que `no_exit-v1`, leur position est aléatoire dans la zone X/Z `[-100000, 100000]`, Y `[1000, 10000]`. Les chunks des modèles et ceux des autres parties actives sont évités, mais les constructions existantes et les anciennes parties **ne sont pas détectées**. Les copies ne sont pas effacées à la fin.
 
 Dans le lobby `no_exit-v1`, les parties réutilisent toujours les **mêmes trois chunks**, autour du point `[4096, 1000, 4096]`, pour limiter le chargement du monde d'édition. Le point Y=1000 appartient au chunk dont la base est Y=992 ; la construction occupe donc Y=992 à 1023. Les trois chunks couvrent X=4032 à 4127 et Z=4096 à 4127 : **assure-toi que cette zone peut être écrasée** avant de lancer une partie. Le point est modifiable via `FIXED_TEST_ANCHOR` dans `src/worldCode.js` (puis `npm run build`). Les modèles configurés ne seront pas écrasés : une collision avec eux est refusée.
 
-Dans ce lobby de test uniquement, **une seule partie peut être active à la fois**, pour éviter que les joueurs remplacent mutuellement leurs salles. Les autres joueurs sont invités à attendre ; la zone se libère à la fin de la partie ou à la déconnexion. Dans les autres lobbies, les parties restent individuelles et aléatoires.
+Dans ce lobby de test uniquement, **une seule partie peut être active à la fois**, pour éviter que les joueurs remplacent mutuellement leurs salles. Les autres joueurs sont invités à attendre ; la zone se libère à la fin de la partie ou à la déconnexion. Un groupe partage une seule partie et peut donc jouer ensemble dans cette zone fixe. Dans les autres lobbies, les parties solo et les groupes occupent des zones aléatoires distinctes.
+
+## Shop et parties en groupe
+
+À 4 blocs ou moins de **Reception** (distance en trois dimensions par rapport à sa position réelle), la catégorie **Play** du shop s’ouvre automatiquement. À plus de 4 blocs, le menu est fermé et les six éléments personnalisés sont supprimés pour ce joueur ; les actions reçues à distance sont ignorées. Si le joueur ferme lui-même le menu près du NPC, il peut cliquer sur celui-ci pour le rouvrir sans devoir ressortir. La fermeture ne supprime pas son salon d’attente.
+
+Le code retire uniquement ses propres éléments de shop : Bloxd peut avoir d’autres éléments ou boutons natifs selon le mode de jeu, qui ne sont pas supprimables par cette fonction. L’apparence exacte du bouton de shop est à vérifier en jeu.
+
+Ses boutons sont gratuits :
+
+- **Play solo** lance directement une partie individuelle.
+- **Create a party** crée un salon d’attente numéroté ; partage son numéro aux autres joueurs du même lobby.
+- **Join a party** permet de sélectionner un salon ouvert dans la liste. Les salons accueillent jusqu’à 16 joueurs (`MAX_PARTY_SIZE` dans le code).
+- L’hôte choisit **Start party** quand tout le monde est prêt. **Leave party** permet de quitter avant le lancement. Si l’hôte part, le premier joueur restant devient hôte.
+
+On rejoint uniquement un salon **avant** le lancement, pas une partie déjà en cours. Les listes sont mises à jour dans les shops ouverts ; une sélection périmée est refusée. Chaque membre occupe la même zone et reçoit ses propres flèches et son tutoriel. Une réponse donnée par n’importe quel membre s’applique à tout le groupe : bonne réponse, tous passent à l’étage suivant ; mauvaise réponse ou échec de copie, tous retournent à l’accueil. Pendant le remplacement de la salle, tous attendent dans l’ascenseur d’entrée et les autres clics sont ignorés.
+
+Si un joueur se déconnecte ou demande un respawn, il quitte seul la partie ; les autres continuent. La zone et le nettoyage de salle restent réservés jusqu’au départ du dernier joueur. Une seule zone partagée est réservée par groupe, même dans `no_exit-v1`.
 
 ## Modifier et générer le World Code
 
@@ -74,13 +92,13 @@ Les modèles sont renseignés en **coordonnées de chunks**, comme ci-dessus. La
 - Deux indicateurs de direction personnels pointent vers le centre des boutons : rouge `#F4513B` pour signaler une anomalie et vert `#93EA61` pour indiquer qu’il n’y en a pas. Ils disparaissent à la fin de la partie. Bloxd les affiche comme des chevrons en bord d’écran ou des points quand la cible est visible.
 - La première salle est toujours normale. Une réponse valide prépare l'étage suivant et ramène le joueur dans le premier ascenseur ; seule la salle centrale est remplacée.
 - Aux étages suivants : 34 % salle normale et 66 % salle alternative, tirée uniformément parmi les anomalies actives. Si la liste est vide, la salle normale est utilisée à chaque fois.
-- La réponse est comparée au type de la salle. Une bonne réponse mène à l’étage suivant. Une mauvaise réponse termine la partie et renvoie le joueur au spawn `[16, 3, 3]` ; il peut cliquer sur la réception pour recommencer. Les conditions de victoire restent à définir.
+- La réponse est comparée au type de la salle. Une bonne réponse mène tout le groupe à l’étage suivant. Une mauvaise réponse termine la partie et renvoie tous les membres au spawn `[16, 3, 3]` ; ils peuvent recommencer depuis la réception. Les conditions de victoire restent à définir.
 - Les chunks source et destination sont demandés via `getBlock` avant `copyChunk`. Le code cherche un bloc témoin dans le modèle, met temporairement le bloc correspondant à l'air **dans la destination**, puis vérifie sa recopie. La recherche est limitée à 64 lectures par tick et ne modifie jamais les modèles. Une source vide ou une copie échouée renvoie à l'accueil. Une salle sans bloc solide ou contenant seulement des blocs qui changent spontanément n'est pas un modèle fiable.
 - Les messages utilisent des segments stylés gris bleutés et blancs, sans préfixe textuel « NO EXIT ». Le NPC de réception est à 75 % de sa taille normale. L'apparence blanc/marron/gris de l'hôtel dépend des constructions.
 
 ## Programmer ses anomalies : `onRoomEvent`
 
-Modifie la fonction `onRoomEvent` tout en haut de [`src/worldCode.js`](src/worldCode.js), puis lance `npm run build`. Elle est appelée **une fois pour chaque salle prête**, après la copie vérifiée, juste avant que la salle soit jouable, y compris pour la première salle. Au changement d’étage, le joueur attend déjà dans l’ascenseur d’entrée pendant la copie. Elle n'est pas appelée si la copie échoue ou si le joueur quitte avant la fin du chargement.
+Modifie la fonction `onRoomEvent` tout en haut de [`src/worldCode.js`](src/worldCode.js), puis lance `npm run build`. Elle est appelée **une fois pour chaque salle prête**, après la copie vérifiée, juste avant que la salle soit jouable, y compris pour la première salle. Au changement d’étage, les joueurs attendent dans l’ascenseur d’entrée pendant la copie. Elle est appelée une seule fois pour le groupe, et pas si la copie échoue ou si tous les joueurs quittent avant la fin du chargement.
 
 ```js
 function onRoomEvent(roomId, roomNum, x, y, z, playerId) {
@@ -97,12 +115,12 @@ function onRoomEvent(roomId, roomNum, x, y, z, playerId) {
 - `roomId` vaut `"default"` pour une salle normale, sinon le numéro **stable** du modèle : `2` pour `[2,1,0]`, …, `29` pour `[29,1,0]`. Il ne dépend pas de l'ordre du tirage.
 - `roomNum` compte les salles de cette partie à partir de **0**. Il est indépendant du texte d'étage affiché au joueur, qui commence à 1.
 - `x`, `y`, `z` sont des coordonnées de blocs **dans la copie de la partie**, et non dans les modèles. Plus précisément : origine du chunk de salle copiée + `[16, 4, 16]` ; aucune recherche automatique du sol n'est faite.
-- `playerId` est un sixième argument facultatif pour distinguer les parties simultanées. Tu peux omettre cet argument dans ta fonction si tu n'en as pas besoin.
+- `playerId` est le premier membre encore présent au moment de l’appel ; il peut changer si ce joueur quitte la partie. Il n’identifie donc pas tous les membres du groupe. Tu peux omettre cet argument dans ta fonction si tu n’en as pas besoin.
 - La fonction est synchrone. Une exception est journalisée avec `api.log` sans arrêter la partie, mais ses éventuelles modifications déjà effectuées ne sont pas annulées. Pour nettoyer tes entités et effets, tu peux retourner une fonction comme expliqué ci-dessous.
 
 ### Nettoyer une anomalie
 
-`onRoomEvent` peut retourner une **fonction de nettoyage**. Le moteur la garde pour cette salle et l'appelle une seule fois : avant son remplacement, ou lorsque la partie se termine (mauvaise réponse, déconnexion, respawn ou fermeture normale du World Code). Chaque partie conserve son propre nettoyage.
+`onRoomEvent` peut retourner une **fonction de nettoyage**. Le moteur la garde pour cette salle et l'appelle une seule fois : avant son remplacement, ou lorsque la partie se termine (mauvaise réponse, départ du dernier membre ou fermeture normale du World Code). Chaque partie conserve son propre nettoyage.
 
 Par exemple, pour faire apparaître un NPC dans l'anomalie 2 et le retirer ensuite :
 
