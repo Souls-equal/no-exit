@@ -5,8 +5,8 @@ const vm = require('node:vm');
 const code = fs.readFileSync(process.env.NO_EXIT_TEST_CODE || 'src/worldCode.js', 'utf8');
 const key = p => p.join(',');
 const origin = p => p.map(n => Math.floor(n / 32) * 32);
-function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWorks = true, lobbyName = "public"} = {}) {
-  const cells = new Map(), copiedChunks = new Map(), positions = new Map(), copies = [], messages = [], styledMessages = [], scales = [], dialogues = [], logs = [], arrows = new Map(), arrowCalls = [], shopItems = new Map(), shopOpens = [], activePlayers = new Set(), blockData = new Map(), boardWrites = [], cameraCalls = [], optionCalls = [], clientOptions = new Map(), entitySettings = [], sounds = [], particles = [];
+function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWorks = true, lobbyName = "public", db = new Map()} = {}) {
+  const cells = new Map(), copiedChunks = new Map(), positions = new Map(), copies = [], messages = [], styledMessages = [], scales = [], dialogues = [], logs = [], arrows = new Map(), arrowCalls = [], shopItems = new Map(), shopOpens = [], activePlayers = new Set(), blockData = new Map(), boardWrites = [], cameraCalls = [], optionCalls = [], clientOptions = new Map(), entitySettings = [], sounds = [], particles = [], dbWrites = [], leaderboardValues = [];
   const sources = new Set();
   for (let x = -1; x <= 29; x++) sources.add(key([x * 32,32,0]));
   function getBlock(x,y,z) {
@@ -23,6 +23,10 @@ function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWo
   const api = {
     sendMessage: (id, m) => { styledMessages.push([id, m]); messages.push([id, m.map(p => p.str).join('')]); },
     getLobbyName: () => lobbyName,
+    getEntityName: id => id === 'p' ? 'Alice' : id === 'q' ? 'Bob' : String(id),
+    getPlayerDbValue: (id, key) => db.get(id)?.get(key) ?? null,
+    setPlayerDbValue(id, key, value) { if (!db.has(id)) db.set(id, new Map()); db.get(id).set(key,value); dbWrites.push([id,key,value]); },
+    setTargetedPlayerSettingForEveryone(id, setting, value, includeNewJoiners) { leaderboardValues.push([id,setting,value,includeNewJoiners]); },
     createShopItemForPlayer(id, category, item, value) {
       if (!shopItems.has(id)) shopItems.set(id, new Map());
       shopItems.get(id).set(category + ':' + item, value);
@@ -77,7 +81,7 @@ function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWo
   const join=ctx.onPlayerJoin, leave=ctx.onPlayerLeave;
   ctx.onPlayerJoin=(id,...args)=>{ activePlayers.add(id); return join(id,...args); };
   ctx.onPlayerLeave=(id,...args)=>{ activePlayers.delete(id); return leave(id,...args); };
-  return {ctx, positions, copies, messages, styledMessages, scales, dialogues, logs, arrows, arrowCalls, shopItems, shopOpens, blockData, boardWrites, cameraCalls, optionCalls, clientOptions, entitySettings, sounds, particles, evalCode: str => vm.runInContext(str, ctx)};
+  return {ctx, positions, copies, messages, styledMessages, scales, dialogues, logs, arrows, arrowCalls, shopItems, shopOpens, blockData, boardWrites, cameraCalls, optionCalls, clientOptions, entitySettings, sounds, particles, db, dbWrites, leaderboardValues, evalCode: str => vm.runInContext(str, ctx)};
 }
 function ticks(ctx, n) { for (let i=0;i<n;i++) ctx.tick(50); }
 function click(ctx,id,pos) { ctx.onPlayerClick(id,false,...pos,'Button',null); }
@@ -123,7 +127,7 @@ test('boutons translatés, réponse normale correcte, puis anomalie trouvée', (
   click(s.ctx,'p',normalButton(at));
   assert.equal(s.messages.length, before + 1);
   assert.match(s.messages.at(-1)[1], /Correct answer\.\nThe elevator is going up…/);
-  assert.deepEqual(s.positions.get('p'), translated(at,[29,35,17]));
+  assert.deepEqual(s.positions.get('p'), normalButton(at)); // Le fondu précède la téléportation.
   click(s.ctx,'p',normalButton(at)); // ignored during load
   ticks(s.ctx,10); assert.equal(s.copies.length,4);
   assert.deepEqual(s.copies[3][0],[512,32,0]);
@@ -366,8 +370,8 @@ test('nettoyage du mob à chaque changement de salle, avant la copie suivante', 
   start(s); const entrance=s.copies[0][1];
   assert.equal(spawned.length,1);
   click(s.ctx,'p',normalButton(entrance));
-  assert.deepEqual(despawned,['mob0']); assert.equal(s.copies.length,3);
-  ticks(s.ctx,10); assert.equal(spawned.length,2);
+  assert.deepEqual(despawned,[]); assert.equal(s.copies.length,3);
+  ticks(s.ctx,10); assert.deepEqual(despawned,['mob0']); assert.equal(spawned.length,2);
   s.ctx.onPlayerLeave('p'); assert.deepEqual(despawned,['mob0','mob1']);
   s.ctx.onPlayerLeave('p'); assert.deepEqual(despawned,['mob0','mob1']);
 });
@@ -387,8 +391,9 @@ test('exception dans le nettoyage : journalisée, pas de double appel, partie co
   s.ctx.onRoomEvent=() => () => { cleanCount++; throw Error('erreur nettoyage'); };
   start(s); const entrance=s.copies[0][1];
   click(s.ctx,'p',normalButton(entrance));
-  assert.equal(cleanCount,1); assert.match(s.logs.at(-1),/room cleanup.*erreur nettoyage/);
-  ticks(s.ctx,10); assert.equal(s.evalCode('runs.get("p").state'),'playing');
+  assert.equal(cleanCount,0);
+  ticks(s.ctx,10); assert.match(s.logs.at(-1),/room cleanup.*erreur nettoyage/);
+  assert.equal(s.evalCode('runs.get("p").state'),'playing');
   assert.equal(cleanCount,1); s.ctx.onPlayerLeave('p'); assert.equal(cleanCount,2);
 });
 test('fin de partie pendant onRoomEvent nettoie aussi la ressource retournée', () => {
@@ -1083,4 +1088,123 @@ test('les vérifications d’arrivée sont annulées au départ ou lors du passa
   ticks(s.ctx,10); s.evalCode(`${run}.arrivals.set("p", {attempts:1, elapsed:390})`);
   s.ctx.onPlayerLeave('p'); ticks(s.ctx,30);
   assert.equal(s.evalCode('runs.has("p")'),false);
+});
+
+test('options client appliquées à la connexion et classement configuré comme Block Pirate', () => {
+  const s=setup(); s.ctx.onPlayerJoin('p'); const o=s.clientOptions.get('p');
+  for (const [key,value] of Object.entries({autoRespawn:true,auraPerLevel:0,ambientLightColourOverride:'#384A68',canSeeNametagsThroughWalls:false,fogChunkDistanceOverride:0.35,hideCoordinates:true,maxHealth:10,secsToRespawn:0,useInventory:false}))
+    assert.equal(o.get(key),value,key);
+  assert.deepEqual(JSON.parse(JSON.stringify(o.get('lobbyLeaderboardInfo'))),{name:{displayName:'Name',sortPriority:1},bestFloor:{displayName:'Best floor',sortPriority:0}});
+  assert.deepEqual(JSON.parse(JSON.stringify(s.leaderboardValues[0])),['p','lobbyLeaderboardValues',{bestFloor:0},true]);
+});
+test('records persistants individuels : arrivée confirmée, groupe, erreur et reconnexion', () => {
+  const db=new Map([['p',new Map([['noExitBestFloor',5]])],['q',new Map([['noExitBestFloor',0]])]]);
+  const s=setup({db}); createGroup(s); shopAction(s,'p','start'); ticks(s.ctx,25);
+  assert.equal(s.dbWrites.length,0);
+  assert.deepEqual(JSON.parse(JSON.stringify(s.leaderboardValues.map(x=>[x[0],x[2].bestFloor]))),[['p',5],['q',0]]);
+  s.evalCode('NO_EXIT.normalChance=1');
+  click(s.ctx,'q',normalButton(s.copies[0][1])); ticks(s.ctx,15);
+  assert.equal(db.get('p').get('noExitBestFloor'),5);
+  assert.equal(db.get('q').get('noExitBestFloor'),1);
+  assert.deepEqual(s.dbWrites,[['q','noExitBestFloor',1]]);
+  click(s.ctx,'p',anomalyButton(s.copies[0][1]));
+  assert.equal(db.get('q').get('noExitBestFloor'),1); // mauvaise réponse ne fait pas progresser
+  s.ctx.onPlayerLeave('q');
+  const again=setup({db}); again.ctx.onPlayerJoin('q');
+  assert.equal(again.leaderboardValues[0][2].bestFloor,1);
+  assert.equal(again.dbWrites.length,0);
+});
+test('record jamais écrasé si lecture DB échoue ; réessai des écritures et de la publication', () => {
+  const db=new Map([['p',new Map([['noExitBestFloor',5]])]]), s=setup({db});
+  const get=s.ctx.api.getPlayerDbValue, set=s.ctx.api.setPlayerDbValue, publish=s.ctx.api.setTargetedPlayerSettingForEveryone;
+  let readFails=true, writeFails=false, publishFails=false;
+  s.ctx.api.getPlayerDbValue=(...args)=>{if(readFails)throw Error('DB down');return get(...args);};
+  s.ctx.api.setPlayerDbValue=(...args)=>{if(writeFails)throw Error('DB down');return set(...args);};
+  s.ctx.api.setTargetedPlayerSettingForEveryone=(...args)=>{if(publishFails)throw Error('unavailable');return publish(...args);};
+  start(s); s.evalCode('NO_EXIT.normalChance=1'); click(s.ctx,'p',normalButton(s.copies[0][1])); ticks(s.ctx,15);
+  assert.equal(s.dbWrites.length,0); assert.equal(db.get('p').get('noExitBestFloor'),5);
+  readFails=false; publishFails=true; s.ctx.tick(4000);
+  assert.equal(s.evalCode('records.get("p").best'),5);
+  assert.equal(s.leaderboardValues.length,0);
+  publishFails=false; s.ctx.tick(4000); assert.equal(s.leaderboardValues.at(-1)[2].bestFloor,5);
+  writeFails=true; s.evalCode('records.get("p").reached=6'); s.ctx.tick(4000);
+  assert.equal(db.get('p').get('noExitBestFloor'),5); assert.equal(s.leaderboardValues.at(-1)[2].bestFloor,5);
+  writeFails=false; s.ctx.tick(4000);
+  assert.equal(db.get('p').get('noExitBestFloor'),6); assert.equal(s.leaderboardValues.at(-1)[2].bestFloor,6);
+});
+test('fondu progressif : noir avant déplacement et copie, maintenu pendant chargement, retour transparent', () => {
+  const s=setup(); start(s); const at=s.copies[0][1], get=s.ctx.api.getBlock; let blocked=true;
+  s.evalCode('NO_EXIT.normalChance=1');
+  s.ctx.api.getBlock=(x,y,z)=>blocked && key(origin([x,y,z]))==='32,32,0' ? 'Unloaded' : get(x,y,z);
+  s.positions.set('p',normalButton(at)); click(s.ctx,'p',normalButton(at));
+  assert.equal(s.clientOptions.get('p').get('cameraTint')[3],0);
+  s.ctx.tick(150); assert.equal(s.clientOptions.get('p').get('cameraTint')[3],0.5);
+  assert.deepEqual(s.positions.get('p'),normalButton(at)); assert.equal(s.copies.length,3);
+  s.ctx.tick(150); assert.equal(s.clientOptions.get('p').get('cameraTint')[3],1);
+  assert.deepEqual(s.positions.get('p'),translated(at,[29,35,17]));
+  s.ctx.tick(3000); assert.equal(s.clientOptions.get('p').get('cameraTint')[3],1); assert.equal(s.copies.length,3);
+  blocked=false; ticks(s.ctx,20);
+  assert.equal(s.copies.length,4); assert.equal(s.clientOptions.get('p').get('cameraTint'),null);
+  const alphas=s.optionCalls.filter(x=>x[1]==='cameraTint' && Array.isArray(x[2])).map(x=>x[2][3]);
+  assert.ok(alphas.some(a=>a>0 && a<1)); assert.ok(alphas.includes(1));
+});
+test('teinte annulée en cas de départ, respawn ou échec durant une transition', () => {
+  for (const end of ['leave','respawn','failure','close']) {
+    const s=setup(); start(s); click(s.ctx,'p',normalButton(s.copies[0][1])); s.ctx.tick(150);
+    assert.equal(s.clientOptions.get('p').get('cameraTint')[3],0.5);
+    if (end==='leave') s.ctx.onPlayerLeave('p');
+    if (end==='respawn') s.ctx.onRespawnRequest('p');
+    if (end==='failure') s.evalCode('fail("p","failure")');
+    if (end==='close') s.ctx.onClose();
+    assert.equal(s.clientOptions.get('p').get('cameraTint'),null,end);
+  }
+});
+test('le pseudo est annoncé aux membres de la party uniquement après une adhésion valide', () => {
+  const s=setup(); s.ctx.onPlayerJoin('p'); s.ctx.onPlayerJoin('q'); s.ctx.onPlayerJoin('r');
+  openReception(s,'p'); shopAction(s,'p','create'); openReception(s,'q');
+  const before=s.messages.length; shopAction(s,'q','join','Party #1');
+  const after=s.messages.slice(before);
+  assert.ok(after.some(([id,m])=>id==='p' && /Bob joined party #1/.test(m)));
+  assert.ok(!after.some(([id,m])=>id==='r' && /Bob joined/.test(m)));
+  openReception(s,'r'); const n=s.messages.length; shopAction(s,'r','join','Party #999');
+  assert.ok(!s.messages.slice(n).some(([,m])=>/joined party/.test(m)));
+});
+
+test('fondu synchronisé pour le groupe, et la sortie d’un membre ne laisse pas son écran noir', () => {
+  const s=setup(); createGroup(s); shopAction(s,'p','start'); ticks(s.ctx,25);
+  click(s.ctx,'q',normalButton(s.copies[0][1])); s.ctx.tick(150);
+  assert.equal(s.clientOptions.get('p').get('cameraTint')[3],0.5);
+  assert.equal(s.clientOptions.get('q').get('cameraTint')[3],0.5);
+  s.ctx.onRespawnRequest('q'); assert.equal(s.clientOptions.get('q').get('cameraTint'),null);
+  ticks(s.ctx,20);
+  assert.equal(s.clientOptions.get('p').get('cameraTint'),null);
+  assert.equal(s.evalCode('runs.get("p").state'),'playing');
+  assert.equal(s.evalCode('runs.has("q")'),false);
+});
+test('pas de record pour une salle dont le joueur ne confirme pas l’arrivée', () => {
+  const s=setup(); start(s); s.evalCode('NO_EXIT.normalChance=1');
+  const set=s.ctx.api.setPosition;
+  s.ctx.api.setPosition=(id,pos)=>{ if (pos[1]>900) return; set(id,pos); };
+  s.positions.set('p',[19.5,3,21.5]);
+  click(s.ctx,'p',normalButton(s.copies[0][1])); ticks(s.ctx,45);
+  assert.equal(s.evalCode('runs.has("p")'),false);
+  assert.equal(s.dbWrites.length,0);
+  assert.equal(s.leaderboardValues.at(-1)[2].bestFloor,0);
+});
+
+test('initialisation des joueurs déjà présents après rechargement du World Code', () => {
+  const db=new Map([['p',new Map([['noExitBestFloor',7]])]]), s=setup({db});
+  s.ctx.api.getPlayerIds=()=>['p']; s.positions.set('p',[16,3,3]);
+  s.ctx.tick(50);
+  assert.equal(s.clientOptions.get('p').get('autoRespawn'),true);
+  assert.equal(s.leaderboardValues.at(-1)[2].bestFloor,7);
+  assert.equal(s.dbWrites.length,0);
+});
+test('une sauvegarde toujours indisponible au départ est signalée sans écraser la DB', () => {
+  const db=new Map([['p',new Map([['noExitBestFloor',2]])]]), s=setup({db});
+  start(s); s.evalCode('records.get("p").reached=3');
+  s.ctx.api.setPlayerDbValue=()=>{throw Error('DB down');};
+  s.ctx.onPlayerLeave('p');
+  assert.equal(db.get('p').get('noExitBestFloor'),2);
+  assert.match(s.logs.join(' '),/record not saved for p \(floor 3\)/);
 });

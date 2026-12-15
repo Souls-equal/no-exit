@@ -60,6 +60,17 @@ const COPY_RETRIES = 3;
 const VERIFY_WAIT_TICKS = 5;
 const ARRIVAL_CHECK_MS = 400;
 const ARRIVAL_ATTEMPTS = 2;
+const FADE_MS = 300;
+const RECORD_KEY = "noExitBestFloor";
+const CLIENT_OPTIONS = {
+  autoRespawn: true, auraPerLevel: 0, ambientLightColourOverride: "#384A68",
+  canSeeNametagsThroughWalls: false, fogChunkDistanceOverride: 0.35,
+  hideCoordinates: true, maxHealth: 10, secsToRespawn: 0, useInventory: false,
+};
+const LEADERBOARD_INFO = {
+  name: { displayName: "Name", sortPriority: 1 },
+  bestFloor: { displayName: "Best floor", sortPriority: 0 },
+};
 const TEXT_STYLES = {
   body: { color: "#e6e9ee" },
   muted: { color: "#aab3c1" },
@@ -98,6 +109,7 @@ const MUSIC_INTERVAL_MS = 4000;
 const PARTICLE_INTERVAL_MS = 1500;
 let musicElapsed = 0;
 const guides = new Map();
+const records = new Map();
 // Une entrée par joueur ; les membres d'un groupe partagent le même objet run.
 const runs = new Map();
 const parties = new Map(); // Salons en attente uniquement, indexés par numéro.
@@ -152,6 +164,70 @@ function tickGuides(ms) {
     if (guide.index >= guide.lines.length) { stopGuide(id); continue; }
     try { showGuideLine(id, guide.lines[guide.index]); } catch (_) { stopGuide(id); }
   }
+}
+function setupPlayerOptions(id) {
+  for (const [key, value] of Object.entries(CLIENT_OPTIONS)) {
+    try { api.setClientOption(id, key, value); } catch (_) {}
+  }
+  try { api.setClientOption(id, "lobbyLeaderboardInfo", LEADERBOARD_INFO); } catch (_) {}
+  try { api.setClientOption(id, "cameraTint", null); } catch (_) {}
+}
+function initRecord(id) {
+  if (records.has(id)) return;
+  setupPlayerOptions(id);
+  records.set(id, { best: null, reached: 0, published: null });
+  syncRecord(id);
+}
+function syncRecord(id) {
+  const record = records.get(id);
+  if (!record) return;
+  if (record.best == null) {
+    try {
+      const raw = api.getPlayerDbValue(id, RECORD_KEY);
+      const value = Number(raw);
+      record.best = raw != null && Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0;
+    } catch (_) { return; } // Ne jamais écraser un record impossible à lire.
+  }
+  if (record.reached > record.best) {
+    try {
+      api.setPlayerDbValue(id, RECORD_KEY, record.reached);
+      record.best = record.reached;
+    } catch (_) {} // Nouvelle tentative au prochain cycle ou départ.
+  }
+  if (record.published !== record.best) {
+    try {
+      api.setTargetedPlayerSettingForEveryone(id, "lobbyLeaderboardValues", { bestFloor: record.best }, true);
+      record.published = record.best;
+    } catch (_) {} // Réessayer au prochain cycle si le joueur est encore là.
+  }
+}
+function finishRecord(id) {
+  syncRecord(id);
+  const record = records.get(id);
+  if (record && record.reached > (record.best ?? 0)) {
+    try { api.log("NO EXIT | record not saved for " + id + " (floor " + record.reached + ")"); } catch (_) {}
+  }
+  records.delete(id);
+}
+function recordArrival(id, run) {
+  const record = records.get(id);
+  if (!record) return;
+  record.reached = Math.max(record.reached, roomNumber(run));
+  syncRecord(id);
+}
+function tint(id, alpha) {
+  try { api.setClientOption(id, "cameraTint", alpha == null ? null : [0, 0, 0, alpha]); } catch (_) {}
+}
+function tickFade(run, elapsed) {
+  const fade = run.fade;
+  if (!fade || fade.phase === "hold") return;
+  fade.elapsed = Math.min(FADE_MS, fade.elapsed + elapsed);
+  const progress = fade.elapsed / FADE_MS;
+  fade.alpha = fade.phase === "out" ? fade.from + (1 - fade.from) * progress : 1 - progress;
+  for (const member of run.members) tint(member, fade.alpha);
+  if (fade.elapsed < FADE_MS) return;
+  if (fade.phase === "out") { fade.phase = "hold"; fade.alpha = 1; }
+  else if (fade.phase === "in") { for (const member of run.members) tint(member, null); run.fade = null; }
 }
 function applyMusic(id, force = false) {
   const desired = runs.has(id) ? null : LOBBY_MUSIC;
@@ -318,6 +394,7 @@ function endRun(id) {
   run.members.delete(id);
   run.tutorials.delete(id);
   run.arrivals.delete(id);
+  if (run.fade) tint(id, null);
   clearButtonArrows(id);
   if (run.members.size === 0) cleanupRoom(run);
 }
@@ -342,7 +419,7 @@ function begin(id, members = [id]) {
   catch (_) { msg(id, "Could not identify the lobby. Please try again.", "alert"); return false; }
   const site = chooseOrigin(fixedLobby);
   if (!site || site.error) { msg(id, site?.error || "Could not reserve a game area.", "alert"); return false; }
-  const run = { ...site, members: new Set(members), tutorials: new Map(members.map(member => [member, [false, false]])), arrivals: new Map(), queue: [], floor: 1, state: "loading", isAnomaly: false, roomId: "default", roomCleanup: null, soundTimer: randomDelay(30000, 65000), voiceTimer: randomDelay(55000, 110000), particleTimer: PARTICLE_INTERVAL_MS };
+  const run = { ...site, members: new Set(members), tutorials: new Map(members.map(member => [member, [false, false]])), arrivals: new Map(), queue: [], floor: 1, state: "loading", isAnomaly: false, roomId: "default", roomCleanup: null, needsCleanup: false, fade: null, soundTimer: randomDelay(30000, 65000), voiceTimer: randomDelay(55000, 110000), particleTimer: PARTICLE_INTERVAL_MS };
   const t = NO_EXIT.templates;
   queueCopy(run, t.entrance, run.targets[0]);
   queueCopy(run, t.room, run.targets[1]);
@@ -439,10 +516,10 @@ function advance(id, run) {
   run.state = "loading"; // Bloquer immédiatement tous les autres clics.
   run.arrivals.clear();
   for (const member of run.members) stopGuide(member);
-  cleanupRoom(run);
-  if (!run.members.size) return;
-  // Tous les joueurs quittent la salle avant qu'elle soit remplacée.
-  for (const member of run.members) { try { api.setPosition(member, translateEntrance(run, NO_EXIT.elevatorSpawn)); } catch (_) {} }
+  run.needsCleanup = true;
+  // Le déplacement et la copie n'ont lieu qu'une fois l'écran noir.
+  run.fade = { phase: "out", elapsed: 0, from: run.fade?.alpha || 0, alpha: run.fade?.alpha || 0 };
+  for (const member of run.members) tint(member, run.fade.alpha);
   const room = selectRoom();
   run.roomId = room.id;
   run.isAnomaly = room.id !== "default";
@@ -460,6 +537,7 @@ function tickFloorArrivals(run, elapsed) {
     try { pos = api.getPosition(id); } catch (_) {}
     if (vector(pos) && run.targets.some(target => same(chunkOrigin(pos), target))) {
       run.arrivals.delete(id); // Liberté de mouvement dès l'arrivée confirmée.
+      recordArrival(id, run);
       continue;
     }
     arrival.elapsed += elapsed;
@@ -496,7 +574,7 @@ function gameTick(ms) {
   musicElapsed += elapsed;
   if (musicElapsed >= MUSIC_INTERVAL_MS) {
     musicElapsed %= MUSIC_INTERVAL_MS;
-    try { for (const id of api.getPlayerIds()) applyMusic(id, runs.has(id)); } catch (_) {}
+    try { for (const id of api.getPlayerIds()) { applyMusic(id, runs.has(id)); syncRecord(id); } } catch (_) {}
   }
   npcTicks++;
   if (tuneNpc && receptionistId != null) {
@@ -513,7 +591,14 @@ function gameTick(ms) {
     const id = run.members.values().next().value;
     if (id == null) continue;
     try {
+      tickFade(run, elapsed);
       if (run.state === "loading") {
+        if (run.fade?.phase === "out") continue;
+        if (run.needsCleanup) {
+          run.needsCleanup = false;
+          cleanupRoom(run);
+          if (!run.members.size) continue;
+        }
         // Après le premier étage, garder le joueur hors du chunk remplacé.
         if (run.floor > 1) for (const member of run.members) { try { api.setPosition(member, translateEntrance(run, NO_EXIT.elevatorSpawn)); } catch (_) {} }
         if (processCopy(run)) {
@@ -529,6 +614,7 @@ function gameTick(ms) {
           if (!run.members.size) { cleanupRoom(run); continue; }
           updateFloorBoard(run);
           run.state = "playing";
+          if (run.fade) run.fade = { phase: "in", elapsed: 0, alpha: 1 };
           for (const member of run.members) {
             run.arrivals.set(member, { attempts: 1, elapsed: 0 });
             tryFloorArrival(member, run);
@@ -595,6 +681,7 @@ function updateReceptionProximity() {
   try { players = api.getPlayerIds(); } catch (_) { return; }
   for (const id of players) {
     if (!knownShopPlayers.has(id)) {
+      initRecord(id); // Joueurs déjà connectés lors d'un rechargement du World Code.
       knownShopPlayers.add(id);
       // Nettoie aussi les éventuelles entrées laissées par un rechargement du code.
       hideReceptionShop(id);
@@ -645,6 +732,9 @@ function joinParty(id, input) {
   const match = /^Party #(\d+)$/.exec(String(input || ""));
   const party = match && parties.get(Number(match[1]));
   if (!party || party.members.size >= MAX_PARTY_SIZE) { msg(id, "This party is no longer available. Refresh the menu and try again."); refreshOpenShops(); return; }
+  let name = "A player";
+  try { name = api.getEntityName(id) || name; } catch (_) {}
+  for (const member of party.members) msg(member, [part(name, "accent"), part(" joined party #" + party.id + ".")]);
   party.members.add(id); playerParty.set(id, party);
   for (const member of party.members) msg(member, "Party #" + party.id + " now has " + party.members.size + " player(s).");
   refreshOpenShops();
@@ -688,6 +778,7 @@ function spawnReceptionist() {
   } catch (_) { receptionistId = null; }
 }
 onPlayerJoin = (id) => {
+  initRecord(id);
   api.setPosition(id, NO_EXIT.lobby);
   knownShopPlayers.add(id);
   hideReceptionShop(id);
@@ -698,7 +789,7 @@ onPlayerJoin = (id) => {
   setReceptionPrompt(id);
   applyMusic(id, true);
 };
-onPlayerLeave = (id) => { shopOpen.delete(id); nearReception.delete(id); knownShopPlayers.delete(id); removeWaitingPlayer(id); stopGuide(id, false); endRun(id); };
+onPlayerLeave = (id) => { finishRecord(id); shopOpen.delete(id); nearReception.delete(id); knownShopPlayers.delete(id); removeWaitingPlayer(id); stopGuide(id, false); endRun(id); };
 playerCommand = (id, command) => {
   const text = String(command ?? "").trim().replace(/^\//, "").toLowerCase();
   if (text === "guide") { startGuide(id); return true; }
@@ -744,6 +835,7 @@ onClose = () => {
   for (const id of guides.keys()) stopGuide(id);
   for (const id of runs.keys()) endRun(id);
   for (const id of knownShopPlayers) hideReceptionShop(id);
+  for (const id of records.keys()) finishRecord(id);
   parties.clear(); playerParty.clear(); shopOpen.clear(); nearReception.clear(); knownShopPlayers.clear();
   if (receptionistId != null) { const id = receptionistId; receptionistId = null; try { api.despawnMob(id); } catch (_) {} }
 };

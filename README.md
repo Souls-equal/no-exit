@@ -27,12 +27,20 @@ Ses boutons sont gratuits :
 
 - **Play solo** lance directement une partie individuelle.
 - **Create a party** crée un salon d’attente numéroté ; partage son numéro aux autres joueurs du même lobby.
-- **Join a party** permet de sélectionner un salon ouvert dans la liste. Les salons accueillent jusqu’à 16 joueurs (`MAX_PARTY_SIZE` dans le code).
+- **Join a party** permet de sélectionner un salon ouvert dans la liste. Les salons accueillent jusqu’à 16 joueurs (`MAX_PARTY_SIZE` dans le code). Les membres déjà présents reçoivent le pseudo du nouvel arrivant.
 - L’hôte choisit **Start party** quand tout le monde est prêt. **Leave party** permet de quitter avant le lancement. Si l’hôte part, le premier joueur restant devient hôte.
 
 On rejoint uniquement un salon **avant** le lancement, pas une partie déjà en cours. Les listes sont mises à jour dans les shops ouverts ; une sélection périmée est refusée. Chaque membre occupe la même zone et reçoit ses propres flèches et son tutoriel. Une réponse donnée par n’importe quel membre s’applique à tout le groupe : bonne réponse, tous passent à l’étage suivant ; mauvaise réponse ou échec de copie, tous retournent à l’accueil. Pendant le remplacement de la salle, tous attendent dans l’ascenseur d’entrée et les autres clics sont ignorés.
 
 Si un joueur se déconnecte ou demande un respawn, il quitte seul la partie ; les autres continuent. La zone et le nettoyage de salle restent réservés jusqu’au départ du dernier joueur. Une seule zone partagée est réservée par groupe, même dans `no_exit-v1`.
+
+## Présentation et records
+
+- À la connexion, les options client configurent le respawn automatique immédiat, la lumière ambiante `#384A68`, le brouillard à `0.35`, 10 points de vie et masquent les coordonnées, l’inventaire et les nametags à travers les murs ; `auraPerLevel` est fixé à `0`.
+- Après une bonne réponse, l’écran passe progressivement au noir en 300 ms. La téléportation et le remplacement de la salle se font ensuite ; le noir est maintenu jusqu’à la fin de la copie vérifiée, puis disparaît progressivement en 300 ms. En cas de sortie ou d’échec, la teinte est retirée.
+- Le meilleur étage **effectivement atteint** est enregistré individuellement avec `api.setPlayerDbValue`, clé `noExitBestFloor` : la salle de référence vaut 0 et la suivante 1. En groupe, chaque membre obtient son propre record après confirmation de son arrivée. Une mauvaise réponse ou une copie/arrivée ratée ne valide pas l’étage suivant.
+- Le classement natif du **lobby** affiche les joueurs présents et leurs records, avec `lobbyLeaderboardInfo` et `lobbyLeaderboardValues` comme dans Block Pirate. Les records sont persistants via la base Bloxd, mais ce tableau n’est pas un classement mondial des joueurs hors ligne.
+- Si la base est momentanément indisponible, lecture, écriture et publication sont réessayées. Une ancienne valeur non lue n’est pas écrasée ; si la sauvegarde reste impossible au départ, elle est signalée dans les logs. Les options, le fondu, le classement et le respawn automatique doivent encore être testés en jeu.
 
 ## Modifier et générer le World Code
 
