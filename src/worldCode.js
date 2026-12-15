@@ -842,8 +842,41 @@ playerCommand = (id, command) => {
   if (text === "guide stop") { stopGuide(id); return true; }
   // Ne rien retourner : les commandes natives Bloxd doivent rester disponibles.
 };
+// Les deux parties sont des variantes de blocs distinctes, pas des blockData.
+function doorPart(name) {
+  if (typeof name !== "string") return null;
+  const parts = name.split("|");
+  const match = /^(_?)(.+ Door)( Top)?$/.exec(parts[0]);
+  if (!match || (match[1] === "_") !== !!match[3]) return null;
+  if (parts.length > 1 && (parts[1] !== "meta" || !/^rot[1-4]$/.test(parts[2]) ||
+      !/^(open|closed)$/.test(parts[3]))) return null;
+  return { root: match[2], top: !!match[3], rot: parts.length > 1 ? Number(parts[2][3]) : 1,
+    open: parts.length > 1 && parts[3] === "open", extra: parts.slice(4) };
+}
+function toggleDoor(x, y, z) {
+  const clicked = doorPart(api.getBlock(x, y, z));
+  if (!clicked) return false;
+  const bottomY = clicked.top ? y - 1 : y;
+  const bottom = doorPart(api.getBlock(x, bottomY, z));
+  const top = doorPart(api.getBlock(x, bottomY + 1, z));
+  // Ne jamais remplacer un bloc voisin ou une moitié d'un autre type de porte.
+  if (!bottom || bottom.top || !top || !top.top || bottom.root !== top.root ||
+      bottom.rot !== top.rot || bottom.open !== top.open || bottom.extra.join("|") !== top.extra.join("|")) return false;
+  const rot = bottom.open ? (bottom.rot + 2) % 4 + 1 : bottom.rot % 4 + 1;
+  const suffix = "|meta|rot" + rot + "|" + (bottom.open ? "closed" : "open") +
+    (bottom.extra.length ? "|" + bottom.extra.join("|") : "");
+  // setBlock efface les données associées : les rétablir après chaque remplacement.
+  const bottomData = api.getBlockData(x, bottomY, z);
+  const topData = api.getBlockData(x, bottomY + 1, z);
+  api.setBlock(x, bottomY, z, bottom.root + suffix);
+  api.setBlock(x, bottomY + 1, z, "_" + top.root + " Top" + suffix);
+  if (bottomData && Object.keys(bottomData).length) api.setBlockData(x, bottomY, z, bottomData);
+  if (topData && Object.keys(topData).length) api.setBlockData(x, bottomY + 1, z, topData);
+  return true;
+}
 onPlayerClick = (id, alt, x, y, z, block, target) => {
   if (receptionistId != null && target === receptionistId) { openReceptionShop(id); return; }
+  if (target == null && blockVector([x, y, z]) && doorPart(block)) { toggleDoor(x, y, z); return; }
   const run = runs.get(id);
   if (!run || run.state !== "playing" || target != null || !blockVector([x, y, z])) return;
   const clicked = [x, y, z];
@@ -861,9 +894,10 @@ onPlayerClick = (id, alt, x, y, z, block, target) => {
 onPlayerAltAction = (id, x, y, z, block, target) => {
   if (receptionistId != null && target === receptionistId) openReceptionShop(id);
 };
-// Bloquer les lits sans confondre "Bedrock" avec un lit.
+// Bloquer les lits et éviter que l’alt-action native ne double l’interaction manuelle des portes.
 onPlayerAttemptAltAction = (id, x, y, z, block, target) => {
-  if (target == null && typeof block === "string" && /(?:^|[ _])Bed(?:$|[ _|])/.test(block)) return "preventAction";
+  if (target == null && typeof block === "string" &&
+      (/(?:^|[ _])Bed(?:$|[ _|])/.test(block) || doorPart(block))) return "preventAction";
 };
 // L'ouverture ou la fermeture d'une trappe modifie son état de bloc.
 // Ne pas empêcher de placer ou de casser les trappes dans le monde d'édition.

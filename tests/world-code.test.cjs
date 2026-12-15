@@ -747,16 +747,54 @@ test('le PvP est bloqué partout sans modifier les dégâts infligés aux mobs',
   assert.equal(s.ctx.onPlayerDamagingOtherPlayer('p','q',10,'Arrow'), 'preventDamage');
 });
 
-test('alt action : lits bloqués, autres interactions préservées', () => {
+test('alt action : lits et interaction native des portes bloqués, autres interactions préservées', () => {
   const s=setup(), attempt=(block,target=null) => s.ctx.onPlayerAttemptAltAction('p',1,2,3,block,target);
-  for (const block of ['White Bed','Red Bed','_White Bed Head','_Light Blue Bed Head|meta|rot1'])
+  for (const block of ['White Bed','Red Bed','_White Bed Head','_Light Blue Bed Head|meta|rot1','Maple Door','_Maple Door Top|meta|rot2|open'])
     assert.equal(attempt(block),'preventAction',block);
-  for (const block of ['Bedrock','Maple Door','Button','Chest','Air','Bread Block','Maple Trapdoor','Cedar Trapdoor|meta|rot2|open',undefined,null])
+  for (const block of ['Bedrock','Button','Chest','Air','Bread Block','Maple Trapdoor','Cedar Trapdoor|meta|rot2|open',undefined,null])
     assert.equal(attempt(block),undefined,String(block));
   assert.equal(attempt('White Bed','npc'),undefined);
   assert.equal(attempt('Maple Trapdoor','npc'),undefined);
 });
 
+
+test('portes : clic sur les deux moitiés, rotation réversible et données conservées', () => {
+  const s=setup(), api=s.ctx.api;
+  for (let rot=1;rot<=4;rot++) {
+    const x=rot*10, base=`Maple Door|meta|rot${rot}|closed|right`, top=`_Maple Door Top|meta|rot${rot}|closed|right`;
+    api.setBlock(x,2,3,base); api.setBlock(x,3,3,top);
+    api.setBlockData(x,2,3,{persisted:{label:'bottom'}}); api.setBlockData(x,3,3,{persisted:{label:'top'}});
+    s.ctx.onPlayerClick('p',false,x,3,3,top,null);
+    const next=rot%4+1;
+    assert.equal(api.getBlock(x,2,3),`Maple Door|meta|rot${next}|open|right`);
+    assert.equal(api.getBlock(x,3,3),`_Maple Door Top|meta|rot${next}|open|right`);
+    assert.deepEqual(api.getBlockData(x,2,3),{persisted:{label:'bottom'}});
+    assert.deepEqual(api.getBlockData(x,3,3),{persisted:{label:'top'}});
+    s.ctx.onPlayerClick('q',true,x,2,3,api.getBlock(x,2,3),null);
+    assert.equal(api.getBlock(x,2,3),base); assert.equal(api.getBlock(x,3,3),top);
+  }
+});
+
+test('portes : racine rot1, cas non ciblés et moitié absente sans écraser les voisins', () => {
+  const s=setup(), a=s.ctx.api;
+  a.setBlock(1,2,3,'Maple Door'); a.setBlock(1,3,3,'_Maple Door Top');
+  s.ctx.onPlayerClick('p',false,1,2,3,'Maple Door',null);
+  assert.equal(a.getBlock(1,2,3),'Maple Door|meta|rot2|open');
+  s.ctx.onPlayerClick('p',false,1,2,3,a.getBlock(1,2,3),null);
+  assert.equal(a.getBlock(1,2,3),'Maple Door|meta|rot1|closed');
+  a.setBlock(4,2,3,'Pine Door'); a.setBlock(4,3,3,'Stone');
+  s.ctx.onPlayerClick('p',false,4,2,3,'Pine Door',null);
+  assert.equal(a.getBlock(4,2,3),'Pine Door'); assert.equal(a.getBlock(4,3,3),'Stone');
+  a.setBlock(4,3,3,'_Maple Door Top');
+  s.ctx.onPlayerClick('p',false,4,2,3,'Pine Door',null);
+  assert.equal(a.getBlock(4,2,3),'Pine Door'); assert.equal(a.getBlock(4,3,3),'_Maple Door Top');
+  a.setBlock(7,2,3,'Maple Trapdoor');
+  s.ctx.onPlayerClick('p',false,7,2,3,'Maple Trapdoor',null);
+  assert.equal(a.getBlock(7,2,3),'Maple Trapdoor');
+  s.ctx.onPlayerClick('p',false,1,2,3,a.getBlock(1,2,3),'other');
+  s.ctx.onPlayerClick('p',false,undefined,2,3,'Maple Door',null);
+  assert.equal(a.getBlock(1,2,3),'Maple Door|meta|rot1|closed');
+});
 
 test('changement de bloc : ouverture et fermeture des trappes refusées sans bloquer pose ni destruction', () => {
   const s=setup(), change=(from,to) => s.ctx.onPlayerChangeBlock('p',1,2,3,from,to);
