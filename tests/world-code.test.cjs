@@ -6,7 +6,7 @@ const code = fs.readFileSync(process.env.NO_EXIT_TEST_CODE || 'src/worldCode.js'
 const key = p => p.join(',');
 const origin = p => p.map(n => Math.floor(n / 32) * 32);
 function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWorks = true, lobbyName = "public"} = {}) {
-  const cells = new Map(), copiedChunks = new Map(), positions = new Map(), copies = [], messages = [], styledMessages = [], scales = [], dialogues = [], logs = [];
+  const cells = new Map(), copiedChunks = new Map(), positions = new Map(), copies = [], messages = [], styledMessages = [], scales = [], dialogues = [], logs = [], arrows = new Map(), arrowCalls = [];
   const sources = new Set();
   for (let x = -1; x <= 29; x++) sources.add(key([x * 32,32,0]));
   function getBlock(x,y,z) {
@@ -21,6 +21,12 @@ function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWo
     sendMessage: (id, m) => { styledMessages.push([id, m]); messages.push([id, m.map(p => p.str).join('')]); },
     getLobbyName: () => lobbyName,
     setLifeformScale: (id, scale) => scales.push([id, scale]),
+    setDirectionArrow(player, id, pos, text, distance, style) {
+      if (!arrows.has(player)) arrows.set(player, new Map());
+      const arrow = { pos: Array.from(pos), text, distance, color: style.color };
+      arrows.get(player).set(id, arrow); arrowCalls.push([player, id, arrow]);
+    },
+    clearDirectionArrow(player, id) { arrows.get(player)?.delete(id); },
     log: value => logs.push(value),
     setPosition: (id, pos) => positions.set(id, Array.from(pos)),
     getPosition: id => positions.get(id),
@@ -37,7 +43,7 @@ function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWo
     },
   };
   const ctx = vm.createContext({api, Math: Object.create(Math)}); vm.runInContext(code, ctx);
-  return {ctx, positions, copies, messages, styledMessages, scales, dialogues, logs, evalCode: str => vm.runInContext(str, ctx)};
+  return {ctx, positions, copies, messages, styledMessages, scales, dialogues, logs, arrows, arrowCalls, evalCode: str => vm.runInContext(str, ctx)};
 }
 function ticks(ctx, n) { for (let i=0;i<n;i++) ctx.tick(50); }
 function click(ctx,id,pos) { ctx.onPlayerClick(id,false,...pos,'Button',null); }
@@ -482,4 +488,43 @@ test('la défaite libère immédiatement la zone de test pour un autre joueur', 
   s.ctx.onPlayerClick('q',false,0,0,0,null,'npc'); ticks(s.ctx,25);
   assert.equal(s.evalCode('runs.has("q")'),true);
   assert.deepEqual(s.copies[3][1],[4096,992,4096]);
+});
+
+
+test('les deux flèches ciblent le centre des boutons translatés avec les couleurs demandées', () => {
+  const s=setup(); start(s); const entrance=s.copies[0][1];
+  const arrows=s.arrows.get('p');
+  assert.equal(arrows.size,2);
+  assert.deepEqual(arrows.get('no-exit-anomaly'), {pos:translated(entrance,[28,36,14]).map(n=>n+0.5), text:null, distance:false, color:'#F4513B'});
+  assert.deepEqual(arrows.get('no-exit-normal'), {pos:exitButton(entrance).map(n=>n+0.5), text:null, distance:false, color:'#93EA61'});
+  click(s.ctx,'p',exitButton(entrance)); ticks(s.ctx,10);
+  assert.equal(arrows.size,2); assert.equal(s.arrowCalls.length,4);
+  assert.deepEqual(arrows.get('no-exit-normal').pos,exitButton(entrance).map(n=>n+0.5));
+});
+test('les flèches sont individuelles et supprimées en fin de partie sans toucher aux autres', () => {
+  const s=setup(); start(s,'p'); start(s,'q');
+  s.ctx.api.setDirectionArrow('p','other',[1,2,3],null,false,{color:'#ffffff'});
+  const qPositions=[...s.arrows.get('q').values()].map(a=>a.pos);
+  click(s.ctx,'p',translated(s.copies[0][1],[28,36,14]));
+  assert.deepEqual([...s.arrows.get('p').keys()],['other']);
+  assert.deepEqual([...s.arrows.get('q').values()].map(a=>a.pos),qPositions);
+  s.ctx.onPlayerLeave('q'); assert.equal(s.arrows.get('q').size,0);
+});
+test('flèches supprimées au respawn, à la fermeture et si une copie ultérieure échoue', () => {
+  const respawn=setup(); start(respawn); respawn.ctx.onRespawnRequest('p');
+  assert.equal(respawn.arrows.get('p').size,0);
+  const closing=setup(); start(closing); closing.ctx.onClose();
+  assert.equal(closing.arrows.get('p').size,0);
+  const failed=setup(); start(failed); const entrance=failed.copies[0][1];
+  failed.ctx.api.copyChunk=() => {};
+  click(failed.ctx,'p',exitButton(entrance)); ticks(failed.ctx,100);
+  assert.equal(failed.arrows.get('p').size,0);
+  assert.equal(failed.evalCode('runs.has("p")'),false);
+});
+test('une API de flèches indisponible ne bloque pas le jeu', () => {
+  const s=setup(); s.ctx.api.setDirectionArrow=()=>{throw Error('indisponible');};
+  s.ctx.api.clearDirectionArrow=()=>{throw Error('indisponible');};
+  start(s); assert.equal(s.evalCode('runs.get("p").state'),'playing');
+  click(s.ctx,'p',translated(s.copies[0][1],[28,36,14]));
+  assert.equal(s.evalCode('runs.has("p")'),false);
 });

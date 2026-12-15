@@ -71,6 +71,7 @@ Les modèles sont renseignés en **coordonnées de chunks**, comme ci-dessus. La
 
 ## Boucle actuelle
 
+- Deux indicateurs de direction personnels pointent vers le centre des boutons : rouge `#F4513B` pour signaler une anomalie et vert `#93EA61` pour indiquer qu’il n’y en a pas. Ils disparaissent à la fin de la partie. Bloxd les affiche comme des chevrons en bord d’écran ou des points quand la cible est visible.
 - La première salle est toujours normale. Une réponse valide prépare l'étage suivant et ramène le joueur dans le premier ascenseur ; seule la salle centrale est remplacée.
 - Aux étages suivants : 34 % salle normale et 66 % salle alternative, tirée uniformément parmi les anomalies actives. Si la liste est vide, la salle normale est utilisée à chaque fois.
 - La réponse est comparée au type de la salle. Une bonne réponse mène à l’étage suivant. Une mauvaise réponse termine la partie et renvoie le joueur au spawn `[16, 3, 3]` ; il peut cliquer sur la réception pour recommencer. Les conditions de victoire restent à définir.
