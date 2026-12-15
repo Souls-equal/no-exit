@@ -47,6 +47,10 @@ const MAX = [100000, 10000, 100000];
 const FIXED_LOBBY = "no_exit-v1";
 const FIXED_TEST_ANCHOR = [4096, 1000, 4096];
 const RECEPTIONIST_SCALE = 0.75;
+const BUTTON_ARROWS = [
+  { id: "no-exit-anomaly", color: "#F4513B" },
+  { id: "no-exit-normal", color: "#93EA61" },
+];
 const LOAD_TIMEOUT = 700;
 const SCAN_PER_TICK = 64;
 const WARM_TICKS = 2;
@@ -193,9 +197,23 @@ function cleanupRoom(run) {
   try { cleanup(); }
   catch (e) { try { api.log("NO EXIT | room cleanup : " + String(e)); } catch (_) {} }
 }
+function showButtonArrows(id, run) {
+  const buttons = [translateEntrance(run, NO_EXIT.anomalyButton), translateExit(run, NO_EXIT.normalButton)];
+  BUTTON_ARROWS.forEach((arrow, i) => {
+    // Chaque indicateur vise le centre du bloc du bouton translaté.
+    try { api.setDirectionArrow(id, arrow.id, buttons[i].map(n => n + 0.5), null, false, { color: arrow.color }); } catch (_) {}
+  });
+}
+function clearButtonArrows(id) {
+  // Ne pas supprimer les autres flèches éventuellement affichées par le monde.
+  for (const arrow of BUTTON_ARROWS) {
+    try { api.clearDirectionArrow(id, arrow.id); } catch (_) {}
+  }
+}
 function endRun(id) {
   const run = runs.get(id);
   runs.delete(id);
+  if (run) clearButtonArrows(id);
   cleanupRoom(run);
 }
 function fail(id, reason) {
@@ -331,6 +349,7 @@ function gameTick(ms) {
           if (runs.get(id) !== run) { cleanupRoom(run); continue; }
           run.state = "playing";
           api.setPosition(id, translateEntrance(run, NO_EXIT.elevatorSpawn));
+          showButtonArrows(id, run);
           msg(id, [part("Floor " + run.floor, "accent"), part(" — explore the room.")]);
         }
       }
