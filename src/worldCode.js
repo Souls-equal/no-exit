@@ -25,7 +25,7 @@ const NO_EXIT = {
 // roomId : "default" ou identifiant numérique de l'anomalie (2 à 29).
 // roomNum : 0 pour la première salle normale, puis 1, 2, 3...
 // x, y, z : centre du chunk de salle copié, à 4 blocs au-dessus de sa base.
-// playerId : joueur auquel appartient cette partie (facultatif dans ton code).
+// playerId : premier membre encore présent lors de cet appel (facultatif).
 // Pour nettoyer l'anomalie, retourne une fonction appelée en quittant la salle.
 function onRoomEvent(roomId, roomNum, x, y, z, playerId) {
   // Ajoute ici tes propres anomalies, par exemple :
@@ -83,7 +83,18 @@ const SECOND_ROOM_GUIDE = [
 const GUIDE_LINES = [...FIRST_ROOM_GUIDE, ...SECOND_ROOM_GUIDE];
 const GUIDE_LINE_MS = 8500;
 const guides = new Map();
+// Une entrée par joueur ; les membres d'un groupe partagent le même objet run.
 const runs = new Map();
+const parties = new Map(); // Salons en attente uniquement, indexés par numéro.
+const playerParty = new Map();
+const shopOpen = new Set();
+const nearReception = new Set();
+const knownShopPlayers = new Set();
+const SHOP_CATEGORY = "no-exit-play";
+const SHOP_ITEMS = ["solo", "create", "join", "start", "leave", "waiting"];
+const RECEPTION_RADIUS = 4;
+const MAX_PARTY_SIZE = 16;
+let nextPartyId = 1;
 let receptionistId = null;
 let npcTicks = 0;
 let tuneNpc = false;
@@ -212,32 +223,46 @@ function clearButtonArrows(id) {
 }
 function endRun(id) {
   const run = runs.get(id);
+  if (!run) return;
   runs.delete(id);
-  if (run) clearButtonArrows(id);
-  cleanupRoom(run);
+  run.members.delete(id);
+  run.tutorials.delete(id);
+  clearButtonArrows(id);
+  if (run.members.size === 0) cleanupRoom(run);
 }
 function fail(id, reason) {
-  stopGuide(id);
-  endRun(id);
-  api.setPosition(id, NO_EXIT.lobby);
-  msg(id, [part(reason, "alert"), part(" Returning to the lobby.", "muted")], "alert");
+  const run = runs.get(id);
+  const members = run ? [...run.members] : [id];
+  // Retirer tous les membres avant le nettoyage afin d'éviter la réentrance.
+  for (const member of members) {
+    stopGuide(member);
+    endRun(member);
+    try { api.setPosition(member, NO_EXIT.lobby); } catch (_) {}
+    try { msg(member, [part(reason, "alert"), part(" Returning to the lobby.", "muted")], "alert"); } catch (_) {}
+  }
 }
-function begin(id) {
-  if (runs.has(id)) { msg(id, "A game is already in progress.", "muted"); return; }
+function begin(id, members = [id]) {
+  if (members.some(member => runs.has(member))) { msg(id, "A game is already in progress.", "muted"); return false; }
   const error = configError();
-  if (error) { msg(id, error, "alert"); return; }
+  if (error) { msg(id, error, "alert"); return false; }
   let fixedLobby;
   try { fixedLobby = api.getLobbyName() === FIXED_LOBBY; }
-  catch (_) { msg(id, "Could not identify the lobby. Please try again.", "alert"); return; }
+  catch (_) { msg(id, "Could not identify the lobby. Please try again.", "alert"); return false; }
   const site = chooseOrigin(fixedLobby);
-  if (!site || site.error) { msg(id, site?.error || "Could not reserve a game area.", "alert"); return; }
-  const run = { ...site, queue: [], floor: 1, state: "loading", isAnomaly: false, roomId: "default", roomCleanup: null, tutorialSeen: [false, false] };
+  if (!site || site.error) { msg(id, site?.error || "Could not reserve a game area.", "alert"); return false; }
+  const run = { ...site, members: new Set(members), tutorials: new Map(members.map(member => [member, [false, false]])), queue: [], floor: 1, state: "loading", isAnomaly: false, roomId: "default", roomCleanup: null };
   const t = NO_EXIT.templates;
   queueCopy(run, t.entrance, run.targets[0]);
   queueCopy(run, t.room, run.targets[1]);
   queueCopy(run, t.exit, run.targets[2]);
-  runs.set(id, run);
-  msg(id, [part("Preparing", "accent"), part(" the hotel…", "muted")]);
+  // Réserver pour tous avant de masquer leurs menus : aucun rappel ne doit
+  // pouvoir déclencher une deuxième partie pendant l'opération.
+  for (const member of members) runs.set(member, run);
+  for (const member of members) {
+    hideReceptionShop(member);
+    try { msg(member, [part("Preparing", "accent"), part(" the hotel…", "muted")]); } catch (_) {}
+  }
+  return true;
 }
 function selectRoom() {
   const t = NO_EXIT.templates;
@@ -297,27 +322,27 @@ function processCopy(run) {
   return false;
 }
 function advance(id, run) {
-  stopGuide(id);
-  run.state = "loading";
+  run.state = "loading"; // Bloquer immédiatement tous les autres clics.
+  for (const member of run.members) stopGuide(member);
   cleanupRoom(run);
-  if (runs.get(id) !== run) return;
-  // Le joueur quitte la salle avant qu'elle soit remplacée.
-  api.setPosition(id, translateEntrance(run, NO_EXIT.elevatorSpawn));
+  if (!run.members.size) return;
+  // Tous les joueurs quittent la salle avant qu'elle soit remplacée.
+  for (const member of run.members) api.setPosition(member, translateEntrance(run, NO_EXIT.elevatorSpawn));
   const room = selectRoom();
   run.roomId = room.id;
   run.isAnomaly = room.id !== "default";
   queueCopy(run, room.source, run.targets[1]);
-  msg(id, [part("Correct answer.\n", "accent"), part("The elevator", "accent"), part(" is going up…", "muted")]);
+  for (const member of run.members) msg(member, [part("Correct answer.\n", "accent"), part("The elevator", "accent"), part(" is going up…", "muted")]);
 }
-// Le dialogue suit l'entrée réelle dans le chunk de la salle, pas le spawn
-// dans l'ascenseur. Deux déclenchements au maximum, réinitialisés à chaque run.
+// Chaque joueur reçoit son propre tutoriel à l'entrée réelle dans la salle.
 function maybeStartRoomGuide(id, run) {
   const step = run.floor - 1;
-  if (step < 0 || step >= 2 || run.tutorialSeen[step]) return;
+  const seen = run.tutorials.get(id);
+  if (!seen || step < 0 || step >= 2 || seen[step]) return;
   let pos;
   try { pos = api.getPosition(id); } catch (_) { return; }
   if (!vector(pos) || !same(chunkOrigin(pos), run.targets[1])) return;
-  run.tutorialSeen[step] = true;
+  seen[step] = true;
   startGuide(id, step === 0 ? FIRST_ROOM_GUIDE : SECOND_ROOM_GUIDE);
 }
 function gameTick(ms) {
@@ -331,11 +356,14 @@ function gameTick(ms) {
     }
   }
   if (receptionistId == null && npcTicks % 40 === 1) spawnReceptionist();
-  for (const [id, run] of runs) {
+  updateReceptionProximity();
+  for (const run of new Set(runs.values())) {
+    const id = run.members.values().next().value;
+    if (id == null) continue;
     try {
       if (run.state === "loading") {
         // Après le premier étage, garder le joueur hors du chunk remplacé.
-        if (run.floor > 1) api.setPosition(id, translateEntrance(run, NO_EXIT.elevatorSpawn));
+        if (run.floor > 1) for (const member of run.members) api.setPosition(member, translateEntrance(run, NO_EXIT.elevatorSpawn));
         if (processCopy(run)) {
           const roomOrigin = run.targets[1];
           const [x, y, z] = plus(roomOrigin, [16, 4, 16]);
@@ -346,17 +374,145 @@ function gameTick(ms) {
           }
           catch (e) { try { api.log("NO EXIT | onRoomEvent : " + String(e)); } catch (_) {} }
           // L'événement peut lui-même terminer la partie ou déconnecter le joueur.
-          if (runs.get(id) !== run) { cleanupRoom(run); continue; }
+          if (!run.members.size) { cleanupRoom(run); continue; }
           run.state = "playing";
-          api.setPosition(id, translateEntrance(run, NO_EXIT.elevatorSpawn));
-          showButtonArrows(id, run);
-          msg(id, [part("Floor " + run.floor, "accent"), part(" — explore the room.")]);
+          for (const member of run.members) {
+            api.setPosition(member, translateEntrance(run, NO_EXIT.elevatorSpawn));
+            showButtonArrows(member, run);
+            msg(member, [part("Floor " + run.floor, "accent"), part(" — explore the room.")]);
+          }
         }
       }
-      if (run.state === "playing") maybeStartRoomGuide(id, run);
-    } catch (e) { fail(id, e.message || "An error occurred while preparing the room."); }
+      if (run.state === "playing") for (const member of run.members) maybeStartRoomGuide(member, run);
+    } catch (e) { const member = run.members.values().next().value; if (member != null) fail(member, e.message || "An error occurred while preparing the room."); }
   }
 }
+// Shop sans coût : les cases servent uniquement de boutons de navigation.
+function shopItem(title, description, button, hidden = false, input = undefined) {
+  const item = { image: "Compass", customTitle: title, description, buyButtonText: button, canBuy: true, hidden };
+  if (input) item.userInput = input;
+  return item;
+}
+function refreshShop(id) {
+  if (!canUseReception(id)) return;
+  const party = playerParty.get(id);
+  const playing = runs.has(id);
+  const options = [...parties.values()].filter(p => p.members.size < MAX_PARTY_SIZE).map(p => "Party #" + p.id);
+  const host = party && party.host === id;
+  const items = {
+    solo: shopItem("Play solo", "Start a private game immediately.", "Play", !!party || playing),
+    create: shopItem("Create a party", "Create a waiting room and invite players to join.", "Create", !!party || playing),
+    join: shopItem("Join a party", options.length ? "Choose a waiting party." : "No party is currently waiting.", "Join", !!party || playing || !options.length, { type: "dropdown", dropdownOptions: options.length ? options : ["No parties"], shouldResetSelectionOnOptionsChange: true }),
+    start: shopItem("Start party #" + (party?.id || ""), party ? party.members.size + "/" + MAX_PARTY_SIZE + " players. Everyone starts together." : "", "Start", !host || playing),
+    leave: shopItem("Leave party", "Leave the waiting room.", "Leave", !party || playing),
+    waiting: shopItem("Party #" + (party?.id || ""), party ? party.members.size + "/" + MAX_PARTY_SIZE + " players. Waiting for the host." : "", "Waiting", !party || !!host || playing),
+  };
+  items.waiting.canBuy = false;
+  for (const [key, item] of Object.entries(items)) api.createShopItemForPlayer(id, SHOP_CATEGORY, key, item);
+  api.configureShopCategoryForPlayer(id, SHOP_CATEGORY, { customTitle: "Play", autoSelectCategory: true });
+}
+function canUseReception(id) {
+  if (receptionistId == null || runs.has(id)) return false;
+  try {
+    const player = api.getPosition(id), npc = api.getPosition(receptionistId);
+    return vector(player) && vector(npc) && player.reduce((sum, n, i) => sum + (n - npc[i]) ** 2, 0) <= RECEPTION_RADIUS ** 2;
+  } catch (_) { return false; }
+}
+function hideReceptionShop(id) {
+  nearReception.delete(id);
+  if (shopOpen.has(id)) {
+    // Retirer d'abord l'état local pour éviter une boucle dans le callback.
+    shopOpen.delete(id);
+    try { api.openShop(id, true); } catch (_) {}
+  }
+  for (const key of SHOP_ITEMS) {
+    try { api.resetShopItemForPlayer(id, SHOP_CATEGORY, key); } catch (_) {}
+  }
+}
+function updateReceptionProximity() {
+  let players;
+  try { players = api.getPlayerIds(); } catch (_) { return; }
+  for (const id of players) {
+    if (!knownShopPlayers.has(id)) {
+      knownShopPlayers.add(id);
+      // Nettoie aussi les éventuelles entrées laissées par un rechargement du code.
+      hideReceptionShop(id);
+    }
+    if (!canUseReception(id)) {
+      if (nearReception.has(id) || shopOpen.has(id)) hideReceptionShop(id);
+      continue;
+    }
+    if (!nearReception.has(id)) {
+      nearReception.add(id);
+      openReceptionShop(id);
+    }
+  }
+}
+function refreshOpenShops() {
+  for (const id of [...shopOpen]) {
+    if (!canUseReception(id)) { hideReceptionShop(id); continue; }
+    try { refreshShop(id); } catch (_) {}
+  }
+}
+function openReceptionShop(id) {
+  if (!canUseReception(id)) return;
+  nearReception.add(id);
+  try { refreshShop(id); api.openShop(id, false, SHOP_CATEGORY); }
+  catch (_) { msg(id, "The reception menu could not be opened.", "alert"); }
+}
+function removeWaitingPlayer(id) {
+  const party = playerParty.get(id);
+  if (!party) return;
+  playerParty.delete(id);
+  party.members.delete(id);
+  if (!party.members.size) parties.delete(party.id);
+  else {
+    if (party.host === id) party.host = party.members.values().next().value;
+    for (const member of party.members) msg(member, "Party #" + party.id + " now has " + party.members.size + " player(s)." + (party.host === member ? " You are the host." : ""));
+  }
+  refreshOpenShops();
+}
+function createParty(id) {
+  if (runs.has(id) || playerParty.has(id)) { msg(id, "Leave your current game or party first."); return; }
+  const party = { id: nextPartyId++, host: id, members: new Set([id]) };
+  parties.set(party.id, party); playerParty.set(id, party);
+  msg(id, "Party #" + party.id + " created. Other players can join from the reception menu.");
+  refreshOpenShops();
+}
+function joinParty(id, input) {
+  if (runs.has(id) || playerParty.has(id)) { msg(id, "Leave your current game or party first."); return; }
+  const match = /^Party #(\d+)$/.exec(String(input || ""));
+  const party = match && parties.get(Number(match[1]));
+  if (!party || party.members.size >= MAX_PARTY_SIZE) { msg(id, "This party is no longer available. Refresh the menu and try again."); refreshOpenShops(); return; }
+  party.members.add(id); playerParty.set(id, party);
+  for (const member of party.members) msg(member, "Party #" + party.id + " now has " + party.members.size + " player(s).");
+  refreshOpenShops();
+}
+function startParty(id) {
+  const party = playerParty.get(id);
+  if (!party || party.host !== id || parties.get(party.id) !== party) { msg(id, "Only the party host can start the game."); return; }
+  const members = [...party.members];
+  if (!begin(id, members)) return;
+  parties.delete(party.id);
+  for (const member of members) playerParty.delete(member);
+  refreshOpenShops();
+}
+onPlayerToggledShopMenu = (id, isOpen) => {
+  if (!isOpen) { shopOpen.delete(id); return; }
+  shopOpen.add(id);
+  if (!canUseReception(id)) { hideReceptionShop(id); return; }
+  try { refreshShop(id); } catch (_) {}
+};
+onPlayerBoughtShopItem = (id, category, item, bought, input) => {
+  if (category !== SHOP_CATEGORY || !canUseReception(id)) return;
+  if (item === "solo") {
+    if (playerParty.has(id)) { msg(id, "Leave your party first."); return; }
+    begin(id);
+  } else if (item === "create") createParty(id);
+  else if (item === "join") joinParty(id, input);
+  else if (item === "start") startParty(id);
+  else if (item === "leave") { removeWaitingPlayer(id); msg(id, "You left the party."); }
+};
 function spawnReceptionist() {
   if (receptionistId != null) return;
   try {
@@ -367,12 +523,14 @@ function spawnReceptionist() {
 }
 onPlayerJoin = (id) => {
   api.setPosition(id, NO_EXIT.lobby);
-  msg(id, [part("Welcome. ", "accent"), part("Click the receptionist to begin. "),
+  knownShopPlayers.add(id);
+  hideReceptionShop(id);
+  msg(id, [part("Welcome. ", "accent"), part("Approach the receptionist to open the game menu. "),
     part("/guide", "accent"), part(" to replay the guide · ", "muted"),
     part("/guide stop", "accent"), part(" to close it.", "muted")]);
   spawnReceptionist();
 };
-onPlayerLeave = (id) => { stopGuide(id, false); endRun(id); };
+onPlayerLeave = (id) => { shopOpen.delete(id); nearReception.delete(id); knownShopPlayers.delete(id); removeWaitingPlayer(id); stopGuide(id, false); endRun(id); };
 playerCommand = (id, command) => {
   const text = String(command ?? "").trim().replace(/^\//, "").toLowerCase();
   if (text === "guide") { startGuide(id); return true; }
@@ -380,7 +538,7 @@ playerCommand = (id, command) => {
   // Ne rien retourner : les commandes natives Bloxd doivent rester disponibles.
 };
 onPlayerClick = (id, alt, x, y, z, block, target) => {
-  if (receptionistId != null && target === receptionistId) { begin(id); return; }
+  if (receptionistId != null && target === receptionistId) { openReceptionShop(id); return; }
   const run = runs.get(id);
   if (!run || run.state !== "playing" || target != null || !blockVector([x, y, z])) return;
   const clicked = [x, y, z];
@@ -397,10 +555,12 @@ onPlayerClick = (id, alt, x, y, z, block, target) => {
 onPlayerDamagingMob = (id, mobId) => { if (mobId === receptionistId) return "preventDamage"; };
 onWorldAttemptDespawnMob = (mobId) => { if (mobId === receptionistId) return "preventDespawn"; };
 onMobDespawned = (mobId) => { if (mobId === receptionistId) receptionistId = null; };
-onRespawnRequest = (id) => { stopGuide(id); endRun(id); return NO_EXIT.lobby; };
+onRespawnRequest = (id) => { hideReceptionShop(id); removeWaitingPlayer(id); stopGuide(id); endRun(id); return NO_EXIT.lobby; };
 onClose = () => {
   for (const id of guides.keys()) stopGuide(id);
   for (const id of runs.keys()) endRun(id);
+  for (const id of knownShopPlayers) hideReceptionShop(id);
+  parties.clear(); playerParty.clear(); shopOpen.clear(); nearReception.clear(); knownShopPlayers.clear();
   if (receptionistId != null) { const id = receptionistId; receptionistId = null; try { api.despawnMob(id); } catch (_) {} }
 };
 tick = gameTick;
