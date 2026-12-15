@@ -30,13 +30,16 @@ const NO_EXIT = {
 function onRoomEvent(roomId, roomNum, x, y, z, playerId) {
   // Ajoute ici tes propres anomalies, par exemple :
   // if (roomId === 2) {
-  //   const mobId = api.attemptSpawnMob("NPC", x, y, z, { name: "Anomalie" });
+  //   const mobId = api.attemptSpawnMob("NPC", x, y, z, { name: "Anomaly" });
   //   return () => { if (mobId != null) api.despawnMob(mobId); };
   // }
 }
 // =================================================================
 
 const CHUNK = CHUNK_SIZE;
+// Assemblage dans la partie : entrée → salle → sortie, vers les X négatifs.
+// Les coordonnées des modèles, elles, sont indépendantes de cet assemblage.
+const LAYOUT_OFFSETS = [[0, 0, 0], [-CHUNK, 0, 0], [-2 * CHUNK, 0, 0]];
 const MIN = [-100000, 1000, -100000];
 const MAX = [100000, 10000, 100000];
 const LOAD_TIMEOUT = 700;
@@ -52,12 +55,12 @@ const GUIDE_VOICE = {
   syllableMs: 110,
 };
 const GUIDE_LINES = [
-  "Bienvenue dans NO EXIT. Cliquez sur la réception pour entrer.",
-  "Observez la première salle. Elle est normale. Retenez chaque détail.",
-  "Aux étages suivants, cherchez ce qui a changé. Parfois, presque rien.",
-  "Une anomalie ? Revenez à l'ascenseur d'entrée et cliquez sur son bouton.",
-  "Tout semble normal ? Allez à l'ascenseur de sortie et cliquez sur son bouton.",
-  "Un bon choix vous fait monter. Une erreur vous renvoie à l'accueil.",
+  "Welcome to NO EXIT. Click the receptionist to begin.",
+  "Study the first room. It is normal. Remember every detail.",
+  "On the next floors, look for changes. Some are barely noticeable.",
+  "See an anomaly? Return to the entrance elevator and click its button.",
+  "Nothing unusual? Go to the exit elevator and click its button.",
+  "A correct choice takes you up. A mistake sends you back to the lobby.",
 ];
 const GUIDE_LINE_MS = 8500;
 const guides = new Map();
@@ -78,7 +81,7 @@ function stopGuide(id, clearPanel = true) {
 }
 function showGuideLine(id, index) {
   api.setClientOption(id, "dialogue", {
-    line: GUIDE_LINES[index], speakerName: "La voix", voice: GUIDE_VOICE,
+    line: GUIDE_LINES[index], speakerName: "The Voice", voice: GUIDE_VOICE,
   });
 }
 function startGuide(id) {
@@ -114,24 +117,26 @@ function same(a, b) { return a.every((n, i) => n === b[i]); }
 function configError() {
   const t = NO_EXIT.templates;
   if (![t.entrance, t.room, t.exit].every(aligned) || !Array.isArray(t.anomalies) || !t.anomalies.every(a => a && Number.isSafeInteger(a.id) && a.id >= 0 && aligned(a.source)))
-    return "Les coordonnées des modèles ne sont pas encore configurées.";
+    return "The template coordinates have not been configured.";
   if (new Set(t.anomalies.map(a => a.id)).size !== t.anomalies.length)
-    return "Chaque anomalie doit avoir un identifiant numérique unique.";
+    return "Each anomaly must have a unique numeric ID.";
   const all = [t.entrance, t.room, t.exit, ...t.anomalies.map(a => a.source)];
   if (new Set(all.map(p => p.join(","))).size !== all.length)
-    return "Chaque modèle doit être dans un chunk différent.";
+    return "Each template must be in a different chunk.";
   if (!vector(NO_EXIT.elevatorSpawn) || !same(chunkOrigin(NO_EXIT.elevatorSpawn), t.entrance))
-    return "Le point d'apparition doit être dans le chunk d'entrée.";
+    return "The spawn point must be in the entrance chunk.";
   if (!blockVector(NO_EXIT.anomalyButton) || !same(chunkOrigin(NO_EXIT.anomalyButton), t.entrance) ||
       !blockVector(NO_EXIT.normalButton) || !same(chunkOrigin(NO_EXIT.normalButton), t.exit))
-    return "Les boutons doivent être dans leurs chunks respectifs.";
-  if (!(NO_EXIT.normalChance >= 0 && NO_EXIT.normalChance <= 1)) return "Probabilité invalide.";
+    return "The buttons must be in their respective chunks.";
+  if (!(NO_EXIT.normalChance >= 0 && NO_EXIT.normalChance <= 1)) return "Invalid probability.";
   return null;
 }
-function translate(run, p) { return plus(run.origin, minus(p, NO_EXIT.templates.entrance)); }
+function translateBlock(p, sourceChunk, targetChunk) { return plus(targetChunk, minus(p, sourceChunk)); }
+function translateEntrance(run, p) { return translateBlock(p, NO_EXIT.templates.entrance, run.targets[0]); }
+function translateExit(run, p) { return translateBlock(p, NO_EXIT.templates.exit, run.targets[2]); }
 function chooseOrigin() {
   const t = NO_EXIT.templates;
-  const offsets = [t.entrance, t.room, t.exit].map(p => minus(p, t.entrance));
+  const offsets = LAYOUT_OFFSETS;
   const minOffset = [0, 1, 2].map(i => Math.min(...offsets.map(p => p[i])));
   const maxOffset = [0, 1, 2].map(i => Math.max(...offsets.map(p => p[i])));
   const low = MIN.map((n, i) => Math.ceil((n - minOffset[i]) / CHUNK));
@@ -157,7 +162,7 @@ function cleanupRoom(run) {
   const cleanup = run.roomCleanup;
   run.roomCleanup = null;
   try { cleanup(); }
-  catch (e) { try { api.log("NO EXIT | nettoyage de salle : " + String(e)); } catch (_) {} }
+  catch (e) { try { api.log("NO EXIT | room cleanup : " + String(e)); } catch (_) {} }
 }
 function endRun(id) {
   const run = runs.get(id);
@@ -168,21 +173,21 @@ function fail(id, reason) {
   stopGuide(id);
   endRun(id);
   api.setPosition(id, NO_EXIT.lobby);
-  msg(id, reason + " Retour à l'accueil.");
+  msg(id, reason + " Returning to the lobby.");
 }
 function begin(id) {
-  if (runs.has(id)) { msg(id, "Une partie est déjà en cours."); return; }
+  if (runs.has(id)) { msg(id, "A game is already in progress."); return; }
   const error = configError();
   if (error) { msg(id, error); return; }
   const site = chooseOrigin();
-  if (!site) { msg(id, "Impossible de réserver une zone de jeu."); return; }
+  if (!site) { msg(id, "Could not reserve a game area."); return; }
   const run = { ...site, queue: [], floor: 1, state: "loading", isAnomaly: false, roomId: "default", roomCleanup: null };
   const t = NO_EXIT.templates;
-  queueCopy(run, t.entrance, translate(run, t.entrance));
-  queueCopy(run, t.room, translate(run, t.room));
-  queueCopy(run, t.exit, translate(run, t.exit));
+  queueCopy(run, t.entrance, run.targets[0]);
+  queueCopy(run, t.room, run.targets[1]);
+  queueCopy(run, t.exit, run.targets[2]);
   runs.set(id, run);
-  msg(id, "Préparation de l'hôtel…");
+  msg(id, "Preparing the hotel…");
 }
 function selectRoom() {
   const t = NO_EXIT.templates;
@@ -198,7 +203,7 @@ function processCopy(run) {
   const job = run.queue[0];
   if (!job) return true;
   job.age++;
-  if (job.age > LOAD_TIMEOUT) throw Error("Un chunk n'a pas pu être chargé.");
+  if (job.age > LOAD_TIMEOUT) throw Error("A chunk could not be loaded.");
   if (job.phase === "load") {
     // Une lecture demande les chunks. Attendre avant la recherche / copie.
     const source = read(job.source);
@@ -223,7 +228,7 @@ function processCopy(run) {
         return false;
       }
     }
-    if (job.scanIndex >= CHUNK ** 3) throw Error("Le modèle est vide ou ne contient aucun bloc témoin.");
+    if (job.scanIndex >= CHUNK ** 3) throw Error("The template is empty or contains no suitable verification block.");
     return false;
   }
   const sourceProbe = plus(job.source, job.probe);
@@ -231,13 +236,13 @@ function processCopy(run) {
   if (job.phase === "copy") {
     const source = read(sourceProbe);
     if (source == null || read(destProbe) !== "Air") return false;
-    if (source !== job.expected) throw Error("Le bloc témoin du modèle a changé.");
+    if (source !== job.expected) throw Error("The template verification block has changed.");
     api.copyChunk(job.source, job.destination);
     job.phase = "verify";
     return false;
   }
   if (read(destProbe) === job.expected) { run.queue.shift(); return run.queue.length === 0; }
-  if (++job.retries >= COPY_RETRIES) throw Error("La copie d'un chunk a échoué.");
+  if (++job.retries >= COPY_RETRIES) throw Error("A chunk copy failed.");
   job.phase = "copy";
   return false;
 }
@@ -246,12 +251,12 @@ function advance(id, run) {
   cleanupRoom(run);
   if (runs.get(id) !== run) return;
   // Le joueur quitte la salle avant qu'elle soit remplacée.
-  api.setPosition(id, translate(run, NO_EXIT.elevatorSpawn));
+  api.setPosition(id, translateEntrance(run, NO_EXIT.elevatorSpawn));
   const room = selectRoom();
   run.roomId = room.id;
   run.isAnomaly = room.id !== "default";
-  queueCopy(run, room.source, translate(run, NO_EXIT.templates.room));
-  msg(id, "L'ascenseur monte…");
+  queueCopy(run, room.source, run.targets[1]);
+  msg(id, "The elevator is going up…");
 }
 function gameTick(ms) {
   tickGuides(ms);
@@ -267,9 +272,9 @@ function gameTick(ms) {
     try {
       if (run.state === "loading") {
         // Après le premier étage, garder le joueur hors du chunk remplacé.
-        if (run.floor > 1) api.setPosition(id, translate(run, NO_EXIT.elevatorSpawn));
+        if (run.floor > 1) api.setPosition(id, translateEntrance(run, NO_EXIT.elevatorSpawn));
         if (processCopy(run)) {
-          const roomOrigin = translate(run, NO_EXIT.templates.room);
+          const roomOrigin = run.targets[1];
           const [x, y, z] = plus(roomOrigin, [16, 4, 16]);
           // Une erreur dans un événement personnalisé ne doit pas interrompre le jeu.
           try {
@@ -280,24 +285,24 @@ function gameTick(ms) {
           // L'événement peut lui-même terminer la partie ou déconnecter le joueur.
           if (runs.get(id) !== run) { cleanupRoom(run); continue; }
           run.state = "playing";
-          api.setPosition(id, translate(run, NO_EXIT.elevatorSpawn));
-          msg(id, "Étage " + run.floor + " — explorez la salle.");
+          api.setPosition(id, translateEntrance(run, NO_EXIT.elevatorSpawn));
+          msg(id, "Floor " + run.floor + " — explore the room.");
         }
       }
-    } catch (e) { fail(id, e.message || "Erreur pendant la préparation."); }
+    } catch (e) { fail(id, e.message || "An error occurred while preparing the room."); }
   }
 }
 function spawnReceptionist() {
   if (receptionistId != null) return;
   try {
     const [x, y, z] = NO_EXIT.receptionist;
-    receptionistId = api.attemptSpawnMob("NPC", x, y, z, { name: "NO EXIT | Réception", variation: "default" });
+    receptionistId = api.attemptSpawnMob("NPC", x, y, z, { name: "NO EXIT | Reception", variation: "default" });
     if (receptionistId != null) tuneNpc = true;
   } catch (_) { receptionistId = null; }
 }
 onPlayerJoin = (id) => {
   api.setPosition(id, NO_EXIT.lobby);
-  msg(id, "Bienvenue. Cliquez sur la réception pour commencer. /guide pour réécouter, /guide stop pour fermer.");
+  msg(id, "Welcome. Click the receptionist to begin. Use /guide to replay the guide or /guide stop to close it.");
   spawnReceptionist();
   startGuide(id);
 };
@@ -313,16 +318,16 @@ onPlayerClick = (id, alt, x, y, z, block, target) => {
   const run = runs.get(id);
   if (!run || run.state !== "playing" || target != null || !blockVector([x, y, z])) return;
   const clicked = [x, y, z];
-  const anomaly = same(clicked, translate(run, NO_EXIT.anomalyButton));
-  const normal = same(clicked, translate(run, NO_EXIT.normalButton));
+  const anomaly = same(clicked, translateEntrance(run, NO_EXIT.anomalyButton));
+  const normal = same(clicked, translateExit(run, NO_EXIT.normalButton));
   if (!anomaly && !normal) return;
   if (anomaly !== run.isAnomaly) {
-    fail(id, "Mauvaise réponse. Partie terminée.");
+    fail(id, "Wrong answer. Game over.");
     return;
   }
-  msg(id, "Bonne réponse.");
+  msg(id, "Correct answer.");
   run.floor++;
-  try { advance(id, run); } catch (e) { fail(id, e.message || "Erreur pendant la préparation."); }
+  try { advance(id, run); } catch (e) { fail(id, e.message || "An error occurred while preparing the room."); }
 };
 onPlayerDamagingMob = (id, mobId) => { if (mobId === receptionistId) return "preventDamage"; };
 onWorldAttemptDespawnMob = (mobId) => { if (mobId === receptionistId) return "preventDespawn"; };
