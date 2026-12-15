@@ -174,11 +174,7 @@ function floorLabel(floor) { return String(Math.min(999, Math.max(1, floor))).pa
 function updateFloorBoard(run) {
   const [x, y, z] = translateEntrance(run, NO_EXIT.floorBoard);
   try {
-    const block = api.getBlock(x, y, z);
-    if (typeof block !== "string" || block.split("|")[0] !== "Board") {
-      api.log("NO EXIT | floor board missing at " + [x, y, z].join(", "));
-      return;
-    }
+    // Ne pas dépendre du nom du bloc : le panneau peut être un Noticeboard.
     // Conserver les autres données persistantes et les réglages existants.
     const data = api.getBlockData(x, y, z) || {};
     const persisted = data.persisted || {};
