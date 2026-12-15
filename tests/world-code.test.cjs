@@ -5,8 +5,8 @@ const vm = require('node:vm');
 const code = fs.readFileSync('world-code/worldCode.js', 'utf8');
 const key = p => p.join(',');
 const origin = p => p.map(n => Math.floor(n / 32) * 32);
-function setup({copyWorks = true, loaded = true, sourceEmpty = false} = {}) {
-  const cells = new Map(), copiedChunks = new Map(), positions = new Map(), copies = [], messages = [];
+function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWorks = true} = {}) {
+  const cells = new Map(), copiedChunks = new Map(), positions = new Map(), copies = [], messages = [], dialogues = [], logs = [];
   const sources = new Set();
   for (let x = -1; x <= 29; x++) sources.add(key([x * 32,32,0]));
   function getBlock(x,y,z) {
@@ -19,9 +19,11 @@ function setup({copyWorks = true, loaded = true, sourceEmpty = false} = {}) {
   }
   const api = {
     sendMessage: (id, m) => messages.push([id, m.map(p => p.str).join('')]),
+    log: value => logs.push(value),
     setPosition: (id, pos) => positions.set(id, Array.from(pos)),
     getPosition: id => positions.get(id),
     attemptSpawnMob: () => 'npc', setMobSetting() {}, despawnMob() {}, getBlock,
+    setClientOption(id, option, value) { if (!dialogueWorks) throw Error("dialogue indisponible"); dialogues.push([id, option, value]); },
     setBlock: (x,y,z,block) => cells.set(key([x,y,z]), block),
     copyChunk(from,to) {
       copies.push([Array.from(from), Array.from(to)]);
@@ -33,7 +35,7 @@ function setup({copyWorks = true, loaded = true, sourceEmpty = false} = {}) {
     },
   };
   const ctx = vm.createContext({api, Math: Object.create(Math)}); vm.runInContext(code, ctx);
-  return {ctx, positions, copies, messages, evalCode: str => vm.runInContext(str, ctx)};
+  return {ctx, positions, copies, messages, dialogues, logs, evalCode: str => vm.runInContext(str, ctx)};
 }
 function ticks(ctx, n) { for (let i=0;i<n;i++) ctx.tick(50); }
 function click(ctx,id,pos) { ctx.onPlayerClick(id,false,...pos,'Button',null); }
@@ -46,8 +48,8 @@ test('coordonnées de chunk converties une seule fois, y compris négatives', ()
   assert.deepEqual(Array.from(s.evalCode('NO_EXIT.templates.room')), [32,32,0]);
   assert.deepEqual(Array.from(s.evalCode('NO_EXIT.templates.exit')), [-32,32,0]);
   assert.equal(s.evalCode('NO_EXIT.templates.anomalies.length'),28);
-  assert.deepEqual(Array.from(s.evalCode('NO_EXIT.templates.anomalies[0]')), [64,32,0]);
-  assert.deepEqual(Array.from(s.evalCode('NO_EXIT.templates.anomalies[27]')), [928,32,0]);
+  assert.deepEqual(Array.from(s.evalCode('NO_EXIT.templates.anomalies[0].source')), [64,32,0]);
+  assert.deepEqual(Array.from(s.evalCode('NO_EXIT.templates.anomalies[27].source')), [928,32,0]);
 });
 test('join, trois copies et apparition translatée : première salle normale', () => {
   const s=setup(); start(s);
@@ -107,10 +109,10 @@ test('le clic ailleurs ou dans le modèle original ne valide pas une réponse', 
   assert.equal(s.evalCode('runs.get("p").floor'),1);
 });
 test('tirage : frontière 34 % et choix uniforme des anomalies', () => {
-  const s=setup(); s.evalCode('Math.random = () => 0.339'); assert.equal(s.evalCode('selectRoom()[0]'),32);
-  s.evalCode('Math.random = () => 0.34'); assert.equal(s.evalCode('selectRoom()[0]'),352);
-  s.evalCode('Math.random = () => 0.99'); assert.equal(s.evalCode('selectRoom()[0]'),928);
-  s.evalCode('NO_EXIT.templates.anomalies = []'); assert.equal(s.evalCode('selectRoom()[0]'),32);
+  const s=setup(); s.evalCode('Math.random = () => 0.339'); assert.equal(s.evalCode('selectRoom().source[0]'),32);
+  s.evalCode('Math.random = () => 0.34'); assert.equal(s.evalCode('selectRoom().source[0]'),352);
+  s.evalCode('Math.random = () => 0.99'); assert.equal(s.evalCode('selectRoom().source[0]'),928);
+  s.evalCode('NO_EXIT.templates.anomalies = []'); assert.equal(s.evalCode('selectRoom().source[0]'),32);
 });
 test('copie silencieusement ratée : retour au lobby et libération', () => {
   const s=setup({copyWorks:false}); start(s);
@@ -133,4 +135,173 @@ test('déconnexion et coexistence de plusieurs parties', () => {
   assert.equal(s.evalCode('runs.size'),2);
   assert.equal(s.evalCode('[...runs.values()][0].targets.some(p => [...runs.values()][1].targets.some(q => same(p,q)))'),false);
   s.ctx.onPlayerLeave('p'); ticks(s.ctx,25); assert.equal(s.evalCode('runs.size'),1); assert.equal(s.copies.length,3);
+});
+
+
+test('guide au join : voix sombre lente, consignes complètes et fermeture', () => {
+  const s=setup(); s.ctx.onPlayerJoin('p');
+  const first=s.dialogues.at(-1);
+  assert.equal(first[0],'p'); assert.equal(first[1],'dialogue');
+  assert.equal(first[2].speakerName,'La voix');
+  assert.equal(first[2].voice.pitchHz,85); assert.equal(first[2].voice.syllableMs,110);
+  const firstLine=first[2].line;
+  assert.match(firstLine,/réception/);
+  for (let i=1; i<6; i++) s.ctx.tick(8500);
+  const lines=s.dialogues.filter(d => d[2] !== null).map(d => d[2].line);
+  assert.equal(lines.length,6);
+  assert.match(lines.join(' '),/première salle.*normale/);
+  assert.match(lines.join(' '),/anomalie.*entrée/);
+  assert.match(lines.join(' '),/normal.*sortie/);
+  assert.match(lines.join(' '),/erreur.*accueil/);
+  s.ctx.tick(8500);
+  assert.equal(s.dialogues.at(-1)[2],null);
+  assert.equal(s.evalCode('guides.size'),0);
+});
+test('guide indépendant pour chaque joueur, relançable et arrêtable', () => {
+  const s=setup(); s.ctx.onPlayerJoin('p'); s.ctx.tick(5000); s.ctx.onPlayerJoin('q');
+  s.ctx.tick(3500);
+  assert.equal(s.evalCode('guides.get("p").index'),1);
+  assert.equal(s.evalCode('guides.get("q").index'),0);
+  assert.equal(s.ctx.playerCommand('p','/guide'),true);
+  assert.equal(s.evalCode('guides.get("p").index'),0);
+  assert.equal(s.ctx.playerCommand('p','guide stop'),true);
+  assert.equal(s.dialogues.at(-1)[0],'p'); assert.equal(s.dialogues.at(-1)[2],null);
+  assert.equal(s.evalCode('guides.has("q")'),true);
+  assert.equal(s.ctx.playerCommand('q','autre'),undefined);
+  s.ctx.onPlayerLeave('q'); assert.equal(s.evalCode('guides.size'),0);
+  const count=s.dialogues.length; s.ctx.tick(8500); assert.equal(s.dialogues.length,count);
+});
+test('le guide continue pendant la préparation, puis s’arrête en cas de défaite', () => {
+  const s=setup(); start(s); const at=s.copies[0][1];
+  assert.equal(s.evalCode('guides.has("p")'),true);
+  click(s.ctx,'p',translated(at,[28,36,14]));
+  assert.equal(s.evalCode('guides.has("p")'),false);
+  assert.equal(s.dialogues.at(-1)[2],null);
+  const count=s.dialogues.length; s.ctx.tick(8500); assert.equal(s.dialogues.length,count);
+});
+test('une API de dialogue indisponible ne bloque pas le jeu', () => {
+  const s=setup({dialogueWorks:false}); start(s);
+  assert.equal(s.evalCode('guides.size'),0);
+  assert.equal(s.evalCode('runs.get("p").state'),'playing');
+  assert.equal(s.copies.length,3);
+});
+test('respawn et fermeture nettoient le guide', () => {
+  const s=setup(); s.ctx.onPlayerJoin('p'); s.ctx.onPlayerJoin('q');
+  s.ctx.onRespawnRequest('p'); assert.equal(s.evalCode('guides.has("p")'),false);
+  s.ctx.onClose(); assert.equal(s.evalCode('guides.size'),0);
+  assert.equal(s.dialogues.at(-1)[0],'q'); assert.equal(s.dialogues.at(-1)[2],null);
+});
+
+
+test('les commandes natives non gérées restent disponibles, notamment /tp', () => {
+  const s=setup(); s.ctx.onPlayerJoin('p');
+  for (const command of ['/tp 10 20 30', 'tp 10 20 30', '/spawn', '/guide autre', '']) {
+    assert.equal(s.ctx.playerCommand('p',command),undefined);
+  }
+  assert.equal(s.ctx.playerCommand('p','guide'),true);
+  assert.equal(s.ctx.playerCommand('p','guide stop'),true);
+});
+
+
+test('onRoomEvent : salle 0 puis anomalie et salle normale, centre traduit et un seul appel', () => {
+  const s=setup(), events=[];
+  s.ctx.onRoomEvent=(...args) => events.push({args, state:s.evalCode('runs.get("p").state'), copies:s.copies.length});
+  start(s); const entrance=s.copies[0][1], room=s.copies[1][1];
+  const center=room.map((n,i) => n + [16,4,16][i]);
+  assert.deepEqual(events[0],{args:['default',0,...center,'p'], state:'loading', copies:3});
+  s.evalCode('NO_EXIT.normalChance = 0; Math.random = () => 0.5');
+  click(s.ctx,'p',translated(entrance,[-29,36,18]));
+  assert.equal(events.length,1); // pas d'appel tant que la copie n'est pas vérifiée
+  ticks(s.ctx,10);
+  assert.deepEqual(events[1],{args:[16,1,...center,'p'], state:'loading', copies:4});
+  s.evalCode('NO_EXIT.normalChance = 1');
+  click(s.ctx,'p',translated(entrance,[28,36,14])); ticks(s.ctx,10);
+  assert.deepEqual(events[2],{args:['default',2,...center,'p'], state:'loading', copies:5});
+  ticks(s.ctx,30); assert.equal(events.length,3);
+});
+test('identifiants des anomalies restent stables si une entrée est retirée', () => {
+  const s=setup(), events=[]; s.ctx.onRoomEvent=(...args) => events.push(args);
+  start(s); const entrance=s.copies[0][1];
+  s.evalCode('NO_EXIT.templates.anomalies.shift(); NO_EXIT.normalChance = 0; Math.random = () => 0');
+  click(s.ctx,'p',translated(entrance,[-29,36,18])); ticks(s.ctx,10);
+  assert.equal(events[1][0],3); assert.deepEqual(s.copies[3][0],[96,32,0]);
+});
+test('événement indépendant par joueur et absent en cas de copie ratée ou déconnexion', () => {
+  const s=setup(), events=[]; s.ctx.onRoomEvent=(...args) => events.push(args);
+  s.ctx.onPlayerJoin('p'); s.ctx.onPlayerJoin('q');
+  s.ctx.onPlayerClick('p',false,0,0,0,null,'npc'); s.ctx.onPlayerClick('q',false,0,0,0,null,'npc');
+  s.ctx.onPlayerLeave('p'); ticks(s.ctx,25);
+  assert.equal(events.length,1); assert.equal(events[0][5],'q');
+  const bad=setup({copyWorks:false}), failures=[]; bad.ctx.onRoomEvent=(...args) => failures.push(args);
+  start(bad); assert.equal(failures.length,0);
+});
+test('une erreur de code personnalisé est journalisée sans annuler la partie', () => {
+  const s=setup(); let calls=0;
+  s.ctx.onRoomEvent=() => { calls++; throw Error('anomalie personnalisée'); };
+  start(s); ticks(s.ctx,10);
+  assert.equal(calls,1); assert.equal(s.evalCode('runs.get("p").state'),'playing');
+  assert.match(s.logs[0],/onRoomEvent.*anomalie personnalisée/);
+});
+test('les identifiants d’anomalie dupliqués sont refusés', () => {
+  const s=setup();
+  s.evalCode('NO_EXIT.templates.anomalies[1].id = NO_EXIT.templates.anomalies[0].id');
+  s.ctx.onPlayerJoin('p'); s.ctx.onPlayerClick('p',false,0,0,0,null,'npc'); ticks(s.ctx,10);
+  assert.equal(s.copies.length,0); assert.match(s.messages.at(-1)[1],/identifiant numérique unique/);
+});
+
+test('nettoyage du mob à chaque changement de salle, avant la copie suivante', () => {
+  const s=setup(), spawned=[], despawned=[];
+  s.ctx.api.attemptSpawnMob = (type,x,y,z,opts) => {
+    if (opts.name === 'NO EXIT | Réception') return 'npc';
+    const id='mob'+spawned.length; spawned.push({id, pos:[x,y,z]}); return id;
+  };
+  s.ctx.api.despawnMob = id => despawned.push(id);
+  s.ctx.onRoomEvent=(roomId, roomNum, x, y, z) => {
+    const mob=s.ctx.api.attemptSpawnMob('NPC',x,y,z,{name:'Anomalie'});
+    return () => { if (mob != null) s.ctx.api.despawnMob(mob); };
+  };
+  start(s); const entrance=s.copies[0][1];
+  assert.equal(spawned.length,1);
+  click(s.ctx,'p',translated(entrance,[-29,36,18]));
+  assert.deepEqual(despawned,['mob0']); assert.equal(s.copies.length,3);
+  ticks(s.ctx,10); assert.equal(spawned.length,2);
+  s.ctx.onPlayerLeave('p'); assert.deepEqual(despawned,['mob0','mob1']);
+  s.ctx.onPlayerLeave('p'); assert.deepEqual(despawned,['mob0','mob1']);
+});
+test('nettoyage lors de la défaite, du respawn et de la fermeture, par partie', () => {
+  const s=setup(), cleaned=[];
+  s.ctx.onRoomEvent=(roomId,roomNum,x,y,z,id) => () => cleaned.push(id);
+  start(s,'p'); start(s,'q'); start(s,'r');
+  click(s.ctx,'p',translated(s.copies[0][1],[28,36,14]));
+  assert.deepEqual(cleaned,['p']);
+  s.ctx.onRespawnRequest('q'); assert.deepEqual(cleaned,['p','q']);
+  s.ctx.onClose(); assert.deepEqual(cleaned,['p','q','r']);
+  s.ctx.onClose(); assert.deepEqual(cleaned,['p','q','r']);
+  assert.equal(s.evalCode('runs.size'),0);
+});
+test('exception dans le nettoyage : journalisée, pas de double appel, partie continue', () => {
+  const s=setup(); let cleanCount=0;
+  s.ctx.onRoomEvent=() => () => { cleanCount++; throw Error('erreur nettoyage'); };
+  start(s); const entrance=s.copies[0][1];
+  click(s.ctx,'p',translated(entrance,[-29,36,18]));
+  assert.equal(cleanCount,1); assert.match(s.logs.at(-1),/nettoyage.*erreur nettoyage/);
+  ticks(s.ctx,10); assert.equal(s.evalCode('runs.get("p").state'),'playing');
+  assert.equal(cleanCount,1); s.ctx.onPlayerLeave('p'); assert.equal(cleanCount,2);
+});
+test('fin de partie pendant onRoomEvent nettoie aussi la ressource retournée', () => {
+  const s=setup(); let count=0;
+  s.ctx.onRoomEvent=(roomId,roomNum,x,y,z,id) => {
+    s.ctx.onPlayerLeave(id);
+    return () => count++;
+  };
+  s.ctx.onPlayerJoin('p'); s.ctx.onPlayerClick('p',false,0,0,0,null,'npc'); ticks(s.ctx,25);
+  assert.equal(count,1); assert.equal(s.evalCode('runs.size'),0);
+  assert.deepEqual(s.positions.get('p'),[16,3,3]);
+});
+test('le nettoyage est exécuté une seule fois même en cas de réentrance', () => {
+  const s=setup(); let count=0;
+  s.ctx.onRoomEvent=(roomId,roomNum,x,y,z,id) => () => { count++; s.ctx.onPlayerLeave(id); };
+  start(s); const entrance=s.copies[0][1];
+  click(s.ctx,'p',translated(entrance,[-29,36,18])); ticks(s.ctx,15);
+  assert.equal(count,1); assert.equal(s.evalCode('runs.size'),0); assert.equal(s.copies.length,3);
 });
