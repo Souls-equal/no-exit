@@ -79,6 +79,21 @@ const SECOND_ROOM_GUIDE = [
 ];
 const GUIDE_LINES = [...FIRST_ROOM_GUIDE, ...SECOND_ROOM_GUIDE];
 const GUIDE_LINE_MS = 8500;
+// Ambiance réglable ; les sons et commentaires sont volontairement espacés.
+const LOBBY_MUSIC = "Slow-Motion-Bensound";
+const AMBIENT_SOUNDS = ["carCrash", "doorKnock", "horrorFright", "metalDoorKnock", "pulseFromTheDark", "zapAccent2", "zapAccent1", "fireCrackle", "extinguisherSpray", "firecracker", "hoeTill"];
+const AMBIENT_LINES = [
+  n => "I quite like room " + n + ". Do you?",
+  n => "Room " + n + " feels familiar, doesn't it?",
+  () => "You are not the first to walk this corridor.",
+  () => "It was quieter before you arrived.",
+  () => "Take your time. The building is in no hurry.",
+  () => "Are you sure you remember every detail?",
+  () => "Some doors are better left unnoticed.",
+];
+const MUSIC_INTERVAL_MS = 4000;
+const PARTICLE_INTERVAL_MS = 1500;
+let musicElapsed = 0;
 const guides = new Map();
 // Une entrée par joueur ; les membres d'un groupe partagent le même objet run.
 const runs = new Map();
@@ -133,6 +148,63 @@ function tickGuides(ms) {
     guide.index++;
     if (guide.index >= guide.lines.length) { stopGuide(id); continue; }
     try { showGuideLine(id, guide.lines[guide.index]); } catch (_) { stopGuide(id); }
+  }
+}
+function applyMusic(id, force = false) {
+  const desired = runs.has(id) ? null : LOBBY_MUSIC;
+  try {
+    // Comme Dungeon Break : comparer l'option pour éviter de relancer le morceau.
+    if (force || typeof api.getClientOption !== "function" || api.getClientOption(id, "music") !== desired)
+      api.setClientOption(id, "music", desired);
+  } catch (_) { try { api.setClientOption(id, "music", desired); } catch (_) {} }
+}
+function randomDelay(min, max) { return min + Math.random() * (max - min); }
+function playFor(id, name, volume) { try { api.playSound(id, name, volume, 1); } catch (_) {} }
+function tickAmbience(run, elapsed) {
+  if (run.state !== "playing") return;
+  run.soundTimer -= elapsed;
+  run.voiceTimer -= elapsed;
+  run.particleTimer -= elapsed;
+  if (run.soundTimer <= 0) {
+    run.soundTimer = randomDelay(30000, 65000);
+    const sound = AMBIENT_SOUNDS[Math.floor(Math.random() * AMBIENT_SOUNDS.length)];
+    for (const member of run.members) playFor(member, sound, 0.35);
+  }
+  if (run.voiceTimer <= 0 && roomNumber(run) >= 2) {
+    // Pas de dialogue si un guide est ouvert, même pour /guide.
+    const eligible = [...run.members].filter(id => !guides.has(id));
+    if (eligible.length) {
+      const line = AMBIENT_LINES[Math.floor(Math.random() * AMBIENT_LINES.length)](roomNumber(run));
+      for (const member of eligible) startGuide(member, [line]);
+      run.voiceTimer = randomDelay(55000, 110000);
+    }
+  }
+  if (run.particleTimer > 0) return;
+  run.particleTimer = PARTICLE_INTERVAL_MS;
+  // Une émission par groupe spatial de joueurs dans le chunk central, au plus 4.
+  const centers = [], room = run.targets[1];
+  for (const member of run.members) {
+    let pos;
+    try { pos = api.getPosition(member); } catch (_) { continue; }
+    if (!vector(pos) || !same(chunkOrigin(pos), room)) continue;
+    if (centers.some(p => (p[0]-pos[0]) ** 2 + (p[2]-pos[2]) ** 2 < 100)) continue;
+    centers.push(pos);
+    const x1 = Math.max(room[0], pos[0]-4), z1 = Math.max(room[2], pos[2]-4);
+    const x2 = Math.min(room[0]+31.99, pos[0]+4), z2 = Math.min(room[2]+31.99, pos[2]+4);
+    const y = Math.min(room[1]+31, pos[1]+3);
+    try { api.playParticleEffect({
+      dir1: [-0.5,1,-0.5], dir2: [0.5,1,0.5], pos1: [x1,y,z1], pos2: [x2,y,z2],
+      texture: "drift", minLifeTime: 0.4, maxLifeTime: 1.2, minEmitPower: 0, maxEmitPower: 0,
+      minSize: 0.08, maxSize: 0.18, manualEmitCount: 18, gravity: [0,-4,0],
+      colorGradients: [
+        {timeFraction: 0, minColor: [31,31,31,0.5], maxColor: [56,56,56,0.5]},
+        {timeFraction: 0.7, minColor: [111,86,77,0.35], maxColor: [84,84,84,0.35]},
+        {timeFraction: 1, minColor: [0,0,0,0], maxColor: [0,0,0,0]},
+      ],
+      velocityGradients: [{timeFraction: 0, factor: 0.07, factor2: 0.5}, {timeFraction: 1, factor: 0.5, factor2: 0.15}],
+      blendMode: 0, hideDist: 32,
+    }); } catch (_) {}
+    if (centers.length >= 4) break;
   }
 }
 function vector(v) { return Array.isArray(v) && v.length === 3 && v.every(Number.isFinite); }
@@ -251,6 +323,7 @@ function fail(id, reason) {
     stopGuide(member);
     endRun(member);
     try { api.setPosition(member, NO_EXIT.lobby); } catch (_) {}
+    applyMusic(member, true);
     try { msg(member, [part(reason, "alert"), part(" Returning to the lobby.", "muted")], "alert"); } catch (_) {}
   }
 }
@@ -263,7 +336,7 @@ function begin(id, members = [id]) {
   catch (_) { msg(id, "Could not identify the lobby. Please try again.", "alert"); return false; }
   const site = chooseOrigin(fixedLobby);
   if (!site || site.error) { msg(id, site?.error || "Could not reserve a game area.", "alert"); return false; }
-  const run = { ...site, members: new Set(members), tutorials: new Map(members.map(member => [member, [false, false]])), queue: [], floor: 1, state: "loading", isAnomaly: false, roomId: "default", roomCleanup: null };
+  const run = { ...site, members: new Set(members), tutorials: new Map(members.map(member => [member, [false, false]])), queue: [], floor: 1, state: "loading", isAnomaly: false, roomId: "default", roomCleanup: null, soundTimer: randomDelay(30000, 65000), voiceTimer: randomDelay(55000, 110000), particleTimer: PARTICLE_INTERVAL_MS };
   const t = NO_EXIT.templates;
   queueCopy(run, t.entrance, run.targets[0]);
   queueCopy(run, t.room, run.targets[1]);
@@ -272,6 +345,7 @@ function begin(id, members = [id]) {
   // pouvoir déclencher une deuxième partie pendant l'opération.
   for (const member of members) runs.set(member, run);
   for (const member of members) {
+    applyMusic(member, true);
     hideReceptionShop(member);
     try { msg(member, [part("Preparing", "accent"), part(" the hotel…", "muted")]); } catch (_) {}
   }
@@ -345,6 +419,7 @@ function advance(id, run) {
   run.roomId = room.id;
   run.isAnomaly = room.id !== "default";
   queueCopy(run, room.source, run.targets[1]);
+  for (const member of run.members) playFor(member, "suspenseRiser", 0.6);
   for (const member of run.members) msg(member, [part("Correct answer.\n", "accent"), part("The elevator", "accent"), part(" is going up…", "muted")]);
 }
 // Chaque joueur reçoit son propre tutoriel à l'entrée réelle dans la salle.
@@ -360,10 +435,17 @@ function maybeStartRoomGuide(id, run) {
 }
 function gameTick(ms) {
   tickGuides(ms);
+  const elapsed = Number.isFinite(ms) && ms > 0 ? ms : 50;
+  musicElapsed += elapsed;
+  if (musicElapsed >= MUSIC_INTERVAL_MS) {
+    musicElapsed %= MUSIC_INTERVAL_MS;
+    try { for (const id of api.getPlayerIds()) applyMusic(id, runs.has(id)); } catch (_) {}
+  }
   npcTicks++;
   if (tuneNpc && receptionistId != null) {
     tuneNpc = false;
     try { api.setLifeformScale(receptionistId, RECEPTIONIST_SCALE); } catch (_) {}
+    try { for (const id of api.getPlayerIds()) setReceptionPrompt(id); } catch (_) {}
     for (const [key, value] of [["baseWalkingSpeed", 0], ["baseRunningSpeed", 0], ["attackDamage", 0], ["hostilityRadius", 0], ["chaseRadius", 0]]) {
       try { api.setMobSetting(receptionistId, key, value); } catch (_) {}
     }
@@ -399,7 +481,10 @@ function gameTick(ms) {
           }
         }
       }
-      if (run.state === "playing") for (const member of run.members) maybeStartRoomGuide(member, run);
+      if (run.state === "playing") {
+        for (const member of run.members) maybeStartRoomGuide(member, run);
+        tickAmbience(run, elapsed);
+      }
     } catch (e) { const member = run.members.values().next().value; if (member != null) fail(member, e.message || "An error occurred while preparing the room."); }
   }
 }
@@ -529,6 +614,11 @@ onPlayerBoughtShopItem = (id, category, item, bought, input) => {
   else if (item === "start") startParty(id);
   else if (item === "leave") { removeWaitingPlayer(id); msg(id, "You left the party."); }
 };
+function setReceptionPrompt(id) {
+  if (receptionistId == null) return;
+  try { api.setOtherEntitySetting(id, receptionistId, "interactable", true); } catch (_) {}
+  try { api.setOtherEntitySetting(id, receptionistId, "interactionPrompt", "Open game menu"); } catch (_) {}
+}
 function spawnReceptionist() {
   if (receptionistId != null) return;
   try {
@@ -545,6 +635,8 @@ onPlayerJoin = (id) => {
     part("/guide", "accent"), part(" to replay the guide · ", "muted"),
     part("/guide stop", "accent"), part(" to close it.", "muted")]);
   spawnReceptionist();
+  setReceptionPrompt(id);
+  applyMusic(id, true);
 };
 onPlayerLeave = (id) => { shopOpen.delete(id); nearReception.delete(id); knownShopPlayers.delete(id); removeWaitingPlayer(id); stopGuide(id, false); endRun(id); };
 playerCommand = (id, command) => {
@@ -568,6 +660,10 @@ onPlayerClick = (id, alt, x, y, z, block, target) => {
   run.floor++;
   try { advance(id, run); } catch (e) { fail(id, e.message || "An error occurred while preparing the room."); }
 };
+// Les entités interactables utilisent l'alt-action native (clavier et tactile).
+onPlayerAltAction = (id, x, y, z, block, target) => {
+  if (receptionistId != null && target === receptionistId) openReceptionShop(id);
+};
 // Bloquer les lits sans confondre "Bedrock" avec un lit.
 onPlayerAttemptAltAction = (id, x, y, z, block, target) => {
   if (target == null && typeof block === "string" && /(?:^|[ _])Bed(?:$|[ _|])/.test(block)) return "preventAction";
@@ -583,7 +679,7 @@ onPlayerDamagingOtherPlayer = () => "preventDamage";
 onPlayerDamagingMob = (id, mobId) => { if (mobId === receptionistId) return "preventDamage"; };
 onWorldAttemptDespawnMob = (mobId) => { if (mobId === receptionistId) return "preventDespawn"; };
 onMobDespawned = (mobId) => { if (mobId === receptionistId) receptionistId = null; };
-onRespawnRequest = (id) => { hideReceptionShop(id); removeWaitingPlayer(id); stopGuide(id); endRun(id); return NO_EXIT.lobby; };
+onRespawnRequest = (id) => { hideReceptionShop(id); removeWaitingPlayer(id); stopGuide(id); endRun(id); applyMusic(id, true); return NO_EXIT.lobby; };
 onClose = () => {
   for (const id of guides.keys()) stopGuide(id);
   for (const id of runs.keys()) endRun(id);

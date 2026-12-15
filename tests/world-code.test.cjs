@@ -6,7 +6,7 @@ const code = fs.readFileSync(process.env.NO_EXIT_TEST_CODE || 'src/worldCode.js'
 const key = p => p.join(',');
 const origin = p => p.map(n => Math.floor(n / 32) * 32);
 function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWorks = true, lobbyName = "public"} = {}) {
-  const cells = new Map(), copiedChunks = new Map(), positions = new Map(), copies = [], messages = [], styledMessages = [], scales = [], dialogues = [], logs = [], arrows = new Map(), arrowCalls = [], shopItems = new Map(), shopOpens = [], activePlayers = new Set(), blockData = new Map(), boardWrites = [], cameraCalls = [];
+  const cells = new Map(), copiedChunks = new Map(), positions = new Map(), copies = [], messages = [], styledMessages = [], scales = [], dialogues = [], logs = [], arrows = new Map(), arrowCalls = [], shopItems = new Map(), shopOpens = [], activePlayers = new Set(), blockData = new Map(), boardWrites = [], cameraCalls = [], optionCalls = [], clientOptions = new Map(), entitySettings = [], sounds = [], particles = [];
   const sources = new Set();
   for (let x = -1; x <= 29; x++) sources.add(key([x * 32,32,0]));
   function getBlock(x,y,z) {
@@ -47,7 +47,16 @@ function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWo
     getPosition: id => positions.get(id),
     setCameraDirection: (id, direction) => cameraCalls.push([id, Array.from(direction), positions.get(id)]),
     attemptSpawnMob: (type,x,y,z) => { positions.set('npc',[x,y,z]); return 'npc'; }, setMobSetting() {}, despawnMob() {}, getBlock,
-    setClientOption(id, option, value) { if (!dialogueWorks) throw Error("dialogue indisponible"); dialogues.push([id, option, value]); },
+    setClientOption(id, option, value) {
+      if (option === 'dialogue' && !dialogueWorks) throw Error("dialogue indisponible");
+      if (!clientOptions.has(id)) clientOptions.set(id, new Map());
+      clientOptions.get(id).set(option,value); optionCalls.push([id,option,value]);
+      if (option === 'dialogue') dialogues.push([id, option, value]);
+    },
+    getClientOption(id, option) { return clientOptions.get(id)?.get(option); },
+    setOtherEntitySetting(id, target, setting, value) { entitySettings.push([id,target,setting,value]); },
+    playSound(id, name, volume, rate) { sounds.push([id,name,volume,rate]); },
+    playParticleEffect(opts) { particles.push(JSON.parse(JSON.stringify(opts))); },
     setBlock: (x,y,z,block) => { cells.set(key([x,y,z]), block); blockData.delete(key([x,y,z])); },
     getBlockData: (x,y,z) => blockData.get(key([x,y,z])) || {},
     setBlockData: (x,y,z,data) => {
@@ -68,7 +77,7 @@ function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWo
   const join=ctx.onPlayerJoin, leave=ctx.onPlayerLeave;
   ctx.onPlayerJoin=(id,...args)=>{ activePlayers.add(id); return join(id,...args); };
   ctx.onPlayerLeave=(id,...args)=>{ activePlayers.delete(id); return leave(id,...args); };
-  return {ctx, positions, copies, messages, styledMessages, scales, dialogues, logs, arrows, arrowCalls, shopItems, shopOpens, blockData, boardWrites, cameraCalls, evalCode: str => vm.runInContext(str, ctx)};
+  return {ctx, positions, copies, messages, styledMessages, scales, dialogues, logs, arrows, arrowCalls, shopItems, shopOpens, blockData, boardWrites, cameraCalls, optionCalls, clientOptions, entitySettings, sounds, particles, evalCode: str => vm.runInContext(str, ctx)};
 }
 function ticks(ctx, n) { for (let i=0;i<n;i++) ctx.tick(50); }
 function click(ctx,id,pos) { ctx.onPlayerClick(id,false,...pos,'Button',null); }
@@ -854,4 +863,102 @@ test('une erreur de caméra ou une copie échouée ne bloque pas les autres joue
   assert.deepEqual(s.cameraCalls.map(c=>c[0]),['q']);
   const bad=setup({copyWorks:false}); start(bad);
   assert.equal(bad.cameraCalls.length,0);
+});
+
+
+test('musique de réception et silence en partie : transitions, contrôle périodique, respawn et défaite', () => {
+  const s=setup(); s.ctx.onPlayerJoin('p');
+  assert.equal(s.clientOptions.get('p').get('music'),'Slow-Motion-Bensound');
+  const n=s.optionCalls.length; s.ctx.tick(4000);
+  assert.equal(s.optionCalls.length,n); // ne pas redémarrer la musique
+  s.clientOptions.get('p').set('music','other'); s.ctx.tick(4000);
+  assert.equal(s.clientOptions.get('p').get('music'),'Slow-Motion-Bensound');
+  solo(s.ctx,'p'); assert.equal(s.clientOptions.get('p').get('music'),null);
+  ticks(s.ctx,25); s.clientOptions.get('p').set('music','other'); s.ctx.tick(4000);
+  assert.equal(s.clientOptions.get('p').get('music'),null);
+  const musicCalls=s.optionCalls.filter(x=>x[0]==='p' && x[1]==='music').length;
+  s.ctx.tick(4000);
+  assert.equal(s.optionCalls.filter(x=>x[0]==='p' && x[1]==='music').length,musicCalls+1);
+  assert.equal(s.optionCalls.at(-1)[2],null);
+  click(s.ctx,'p',anomalyButton(s.copies[0][1]));
+  assert.equal(s.clientOptions.get('p').get('music'),'Slow-Motion-Bensound');
+  solo(s.ctx,'p'); ticks(s.ctx,25); assert.equal(s.clientOptions.get('p').get('music'),null);
+  s.ctx.onRespawnRequest('p'); assert.equal(s.clientOptions.get('p').get('music'),'Slow-Motion-Bensound');
+});
+test('réceptionniste interactable : libellé appliqué au nouveau NPC et aux joueurs, alt-action ouvre le shop', () => {
+  const s=setup(); s.ctx.onPlayerJoin('p');
+  assert.ok(s.entitySettings.some(x=>x.join('|')==='p|npc|interactable|true'));
+  assert.ok(s.entitySettings.some(x=>x.join('|')==='p|npc|interactionPrompt|Open game menu'));
+  s.ctx.onPlayerJoin('q'); assert.ok(s.entitySettings.some(x=>x.join('|')==='q|npc|interactionPrompt|Open game menu'));
+  s.ctx.api.setPosition('p',[19.5,3,21.5]);
+  s.ctx.onPlayerAltAction('p',0,0,0,null,'npc'); assert.ok(s.shopOpens.includes('p'));
+  s.ctx.onMobDespawned('npc'); ticks(s.ctx,41);
+  assert.ok(s.entitySettings.filter(x=>x[2]==='interactionPrompt' && x[0]==='p').length>=2);
+});
+test('son de transition pour chaque membre uniquement après bonne réponse', () => {
+  const s=setup(); createGroup(s); shopAction(s,'p','start'); ticks(s.ctx,25);
+  assert.equal(s.sounds.length,0); s.evalCode('NO_EXIT.normalChance = 1');
+  click(s.ctx,'q',normalButton(s.copies[0][1]));
+  assert.deepEqual(s.sounds,[['p','suspenseRiser',0.6,1],['q','suspenseRiser',0.6,1]]);
+  click(s.ctx,'q',normalButton(s.copies[0][1])); ticks(s.ctx,10);
+  assert.equal(s.sounds.length,2);
+  click(s.ctx,'p',anomalyButton(s.copies[0][1])); assert.equal(s.sounds.length,2);
+});
+test('sons ambiants espacés et partagés uniquement dans la partie active', () => {
+  const s=setup(); createGroup(s); shopAction(s,'p','start'); ticks(s.ctx,25); s.ctx.onPlayerJoin('r');
+  s.evalCode('Math.random=()=>0; runs.get("p").soundTimer=1'); s.ctx.tick(50);
+  assert.deepEqual(s.sounds,[['p','carCrash',0.35,1],['q','carCrash',0.35,1]]);
+  s.ctx.tick(1000); assert.equal(s.sounds.length,2);
+  s.evalCode('Math.random=()=>0.999; runs.get("p").soundTimer=1'); s.ctx.tick(50);
+  assert.deepEqual(s.sounds.slice(-2).map(x=>x.slice(0,2)),[['p','hoeTill'],['q','hoeTill']]);
+  s.ctx.onPlayerLeave('p'); s.ctx.onPlayerLeave('q'); s.ctx.tick(70000);
+  assert.equal(s.sounds.length,4);
+});
+test('particules limitées à la salle, regroupées et plafonnées même en groupe', () => {
+  const s=setup(); createGroup(s); shopAction(s,'p','start'); ticks(s.ctx,25);
+  s.evalCode('runs.get("p").particleTimer=1'); s.ctx.tick(50); assert.equal(s.particles.length,0);
+  enterRoom(s,'p'); enterRoom(s,'q'); s.evalCode('runs.get("p").particleTimer=1'); s.ctx.tick(50);
+  assert.equal(s.particles.length,1); const effect=s.particles[0], room=s.copies[1][1];
+  assert.equal(effect.texture,'drift'); assert.equal(effect.manualEmitCount,18);
+  assert.ok(effect.pos1.every((v,i)=>v>=room[i]) && effect.pos2.every((v,i)=>v<room[i]+32));
+  s.ctx.tick(1000); assert.equal(s.particles.length,1);
+  s.positions.set('q',[room[0]+29,room[1]+4,room[2]+29]); s.ctx.tick(500);
+  assert.equal(s.particles.length,3);
+  s.ctx.onPlayerLeave('p'); s.ctx.onPlayerLeave('q'); s.ctx.tick(3000); assert.equal(s.particles.length,3);
+});
+test('narrateur attend la fin des guides, utilise le numéro et ne parle pas aux autres parties', () => {
+  const s=setup(); createGroup(s); shopAction(s,'p','start'); ticks(s.ctx,25);
+  s.evalCode('Math.random=()=>0; runs.get("p").voiceTimer=1'); s.ctx.tick(50);
+  assert.equal(s.dialogues.length,0); // jamais avant les deux salles tutoriel
+  s.evalCode('NO_EXIT.normalChance=1');
+  click(s.ctx,'p',normalButton(s.copies[0][1])); ticks(s.ctx,10);
+  enterRoom(s,'p'); enterRoom(s,'q');
+  click(s.ctx,'p',normalButton(s.copies[0][1])); ticks(s.ctx,10);
+  s.ctx.playerCommand('p','guide'); s.ctx.playerCommand('q','guide');
+  const before=s.dialogues.length; s.evalCode('runs.get("p").voiceTimer=1'); s.ctx.tick(50);
+  assert.equal(s.dialogues.length,before);
+  s.ctx.playerCommand('q','guide stop'); s.ctx.tick(50);
+  assert.equal(s.dialogues.at(-1)[0],'q'); assert.match(s.dialogues.at(-1)[2].line,/room 2/i);
+  assert.ok(s.evalCode('guides.get("p").lines.length')>1);
+  s.ctx.onPlayerLeave('p'); s.ctx.onPlayerLeave('q'); assert.equal(s.evalCode('guides.size'),0);
+});
+
+test('tous les sons ambiants demandés peuvent être tirés', () => {
+  const s=setup(); start(s);
+  const expected=['carCrash','doorKnock','horrorFright','metalDoorKnock','pulseFromTheDark','zapAccent2','zapAccent1','fireCrackle','extinguisherSpray','firecracker','hoeTill'];
+  expected.forEach((name,i)=>{
+    s.evalCode(`Math.random=()=>${(i+0.5)/expected.length}; runs.get("p").soundTimer=1`);
+    s.ctx.tick(50); assert.equal(s.sounds.at(-1)[1],name);
+  });
+});
+
+test('particules plafonnées à quatre émissions par partie même avec plusieurs groupes éloignés', () => {
+  const s=setup(); start(s); const room=s.copies[1][1];
+  for (const [i,pos] of [[2,2],[14,2],[26,2],[2,14],[14,14],[26,14]].entries()) {
+    const id='v'+i;
+    s.evalCode(`runs.get("p").members.add("${id}"); runs.set("${id}",runs.get("p"))`);
+    s.positions.set(id,[room[0]+pos[0],room[1]+4,room[2]+pos[1]]);
+  }
+  s.evalCode('runs.get("p").particleTimer=1'); s.ctx.tick(50);
+  assert.equal(s.particles.length,4);
 });
