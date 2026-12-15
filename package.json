@@ -1,0 +1,9 @@
+{
+  "name": "no-exit-bloxd",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "check": "node --check world-code/worldCode.js && node --test",
+    "test": "node --test"
+  }
+}
