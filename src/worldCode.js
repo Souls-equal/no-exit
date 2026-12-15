@@ -42,11 +42,22 @@ const CHUNK = CHUNK_SIZE;
 const LAYOUT_OFFSETS = [[0, 0, 0], [-CHUNK, 0, 0], [-2 * CHUNK, 0, 0]];
 const MIN = [-100000, 1000, -100000];
 const MAX = [100000, 10000, 100000];
+// Point fixe dans le monde d'édition. Y=1000 appartient au chunk Y=992..1023.
+// Les trois chunks qui entourent ce point seront écrasés à chaque partie de test.
+const FIXED_LOBBY = "no_exit-v1";
+const FIXED_TEST_ANCHOR = [4096, 1000, 4096];
+const RECEPTIONIST_SCALE = 0.75;
 const LOAD_TIMEOUT = 700;
 const SCAN_PER_TICK = 64;
 const WARM_TICKS = 2;
 const COPY_RETRIES = 3;
-const COLORS = { white: "#f4f5f7", muted: "#b8c0cc", dark: "#303c4d" };
+const TEXT_STYLES = {
+  body: { color: "#e6e9ee" },
+  muted: { color: "#aab3c1" },
+  accent: { color: "#b8cbe2", fontWeight: "bold" },
+  soft: { color: "#8295ad", fontWeight: "bold" },
+  alert: { color: "#d4d8df", fontWeight: "bold" },
+};
 // La synthèse native de Bloxd produit des sons par syllabe, pas une voix humaine.
 const GUIDE_VOICE = {
   waveform: "triangle", pitchHz: 85, glideSemitones: -1.2,
@@ -73,9 +84,11 @@ let receptionistId = null;
 let npcTicks = 0;
 let tuneNpc = false;
 
-function msg(id, text) {
-  api.sendMessage(id, [{ str: "NO EXIT  ", style: { color: COLORS.muted, fontWeight: "bold" } },
-    { str: text, style: { color: COLORS.white } }]);
+function part(str, style = "body") { return { str, style: TEXT_STYLES[style] }; }
+function msg(id, content, tone = "soft") {
+  const parts = Array.isArray(content) ? content : [part(content)];
+  // Marque discrète, sans préfixe textuel du nom du jeu.
+  api.sendMessage(id, [part("◆  ", tone), ...parts]);
 }
 function stopGuide(id, clearPanel = true) {
   const active = guides.delete(id);
@@ -138,20 +151,32 @@ function configError() {
 function translateBlock(p, sourceChunk, targetChunk) { return plus(targetChunk, minus(p, sourceChunk)); }
 function translateEntrance(run, p) { return translateBlock(p, NO_EXIT.templates.entrance, run.targets[0]); }
 function translateExit(run, p) { return translateBlock(p, NO_EXIT.templates.exit, run.targets[2]); }
-function chooseOrigin() {
+function chooseOrigin(fixedLobby) {
   const t = NO_EXIT.templates;
   const offsets = LAYOUT_OFFSETS;
+  const sources = [t.entrance, t.room, t.exit, ...t.anomalies.map(a => a.source)];
+  const targetsFor = origin => offsets.map(p => plus(origin, p));
+  const overlapsSource = targets => targets.some(p => sources.some(s => same(p, s)));
+  const occupied = targets => [...runs.values()].some(run => run.targets.some(p => targets.some(q => same(p, q))));
+
+  if (fixedLobby) {
+    const origin = chunkOrigin(FIXED_TEST_ANCHOR);
+    const targets = targetsFor(origin);
+    if (overlapsSource(targets)) return { error: "The fixed test area overlaps a template. Check its coordinates." };
+    // Une seule partie à la fois : sinon les copies de deux joueurs s'écrasent.
+    if (occupied(targets)) return { error: "The test area is in use. Please wait until the current game ends." };
+    return { origin, targets };
+  }
+
   const minOffset = [0, 1, 2].map(i => Math.min(...offsets.map(p => p[i])));
   const maxOffset = [0, 1, 2].map(i => Math.max(...offsets.map(p => p[i])));
   const low = MIN.map((n, i) => Math.ceil((n - minOffset[i]) / CHUNK));
   const high = MAX.map((n, i) => Math.floor((n - maxOffset[i] - 31) / CHUNK));
   if (low.some((n, i) => n > high[i])) return null;
-  const sources = [t.entrance, t.room, t.exit, ...t.anomalies.map(a => a.source)];
   for (let tries = 0; tries < 100; tries++) {
     const origin = low.map((n, i) => (n + Math.floor(Math.random() * (high[i] - n + 1))) * CHUNK);
-    const targets = offsets.map(p => plus(origin, p));
-    if (targets.some(p => sources.some(s => same(p, s)))) continue;
-    if ([...runs.values()].some(run => run.targets.some(p => targets.some(q => same(p, q))))) continue;
+    const targets = targetsFor(origin);
+    if (overlapsSource(targets) || occupied(targets)) continue;
     return { origin, targets };
   }
   return null;
@@ -177,21 +202,24 @@ function fail(id, reason) {
   stopGuide(id);
   endRun(id);
   api.setPosition(id, NO_EXIT.lobby);
-  msg(id, reason + " Returning to the lobby.");
+  msg(id, [part(reason, "alert"), part(" Returning to the lobby.", "muted")], "alert");
 }
 function begin(id) {
-  if (runs.has(id)) { msg(id, "A game is already in progress."); return; }
+  if (runs.has(id)) { msg(id, "A game is already in progress.", "muted"); return; }
   const error = configError();
-  if (error) { msg(id, error); return; }
-  const site = chooseOrigin();
-  if (!site) { msg(id, "Could not reserve a game area."); return; }
+  if (error) { msg(id, error, "alert"); return; }
+  let fixedLobby;
+  try { fixedLobby = api.getLobbyName() === FIXED_LOBBY; }
+  catch (_) { msg(id, "Could not identify the lobby. Please try again.", "alert"); return; }
+  const site = chooseOrigin(fixedLobby);
+  if (!site || site.error) { msg(id, site?.error || "Could not reserve a game area.", "alert"); return; }
   const run = { ...site, queue: [], floor: 1, state: "loading", isAnomaly: false, roomId: "default", roomCleanup: null, tutorialSeen: [false, false] };
   const t = NO_EXIT.templates;
   queueCopy(run, t.entrance, run.targets[0]);
   queueCopy(run, t.room, run.targets[1]);
   queueCopy(run, t.exit, run.targets[2]);
   runs.set(id, run);
-  msg(id, "Preparing the hotel…");
+  msg(id, [part("Preparing", "accent"), part(" the hotel…", "muted")]);
 }
 function selectRoom() {
   const t = NO_EXIT.templates;
@@ -261,7 +289,7 @@ function advance(id, run) {
   run.roomId = room.id;
   run.isAnomaly = room.id !== "default";
   queueCopy(run, room.source, run.targets[1]);
-  msg(id, "The elevator is going up…");
+  msg(id, [part("The elevator", "accent"), part(" is going up…", "muted")]);
 }
 // Le dialogue suit l'entrée réelle dans le chunk de la salle, pas le spawn
 // dans l'ascenseur. Deux déclenchements au maximum, réinitialisés à chaque run.
@@ -279,6 +307,7 @@ function gameTick(ms) {
   npcTicks++;
   if (tuneNpc && receptionistId != null) {
     tuneNpc = false;
+    try { api.setLifeformScale(receptionistId, RECEPTIONIST_SCALE); } catch (_) {}
     for (const [key, value] of [["baseWalkingSpeed", 0], ["baseRunningSpeed", 0], ["attackDamage", 0], ["hostilityRadius", 0], ["chaseRadius", 0]]) {
       try { api.setMobSetting(receptionistId, key, value); } catch (_) {}
     }
@@ -302,7 +331,7 @@ function gameTick(ms) {
           if (runs.get(id) !== run) { cleanupRoom(run); continue; }
           run.state = "playing";
           api.setPosition(id, translateEntrance(run, NO_EXIT.elevatorSpawn));
-          msg(id, "Floor " + run.floor + " — explore the room.");
+          msg(id, [part("Floor " + run.floor, "accent"), part(" — explore the room.")]);
         }
       }
       if (run.state === "playing") maybeStartRoomGuide(id, run);
@@ -319,7 +348,9 @@ function spawnReceptionist() {
 }
 onPlayerJoin = (id) => {
   api.setPosition(id, NO_EXIT.lobby);
-  msg(id, "Welcome. Click the receptionist to begin. Use /guide to replay the guide or /guide stop to close it.");
+  msg(id, [part("Welcome. ", "accent"), part("Click the receptionist to begin. "),
+    part("/guide", "accent"), part(" to replay the guide · ", "muted"),
+    part("/guide stop", "accent"), part(" to close it.", "muted")]);
   spawnReceptionist();
 };
 onPlayerLeave = (id) => { stopGuide(id, false); endRun(id); };
@@ -341,7 +372,7 @@ onPlayerClick = (id, alt, x, y, z, block, target) => {
     fail(id, "Wrong answer. Game over.");
     return;
   }
-  msg(id, "Correct answer.");
+  msg(id, [part("Correct answer.", "accent")]);
   run.floor++;
   try { advance(id, run); } catch (e) { fail(id, e.message || "An error occurred while preparing the room."); }
 };
