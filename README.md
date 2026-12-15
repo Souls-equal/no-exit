@@ -59,6 +59,15 @@ Le guide ne se lance ni à la connexion ni dans l'ascenseur : il attend que le j
 
 La voix utilise le préréglage natif `regular` de l’option `dialogue` de Bloxd. Il produit des sons synthétiques par syllabe pendant que les mots s’affichent ; ce n’est pas une voix humaine lisant les phrases. Le texte, le rythme (`GUIDE_LINE_MS`) et le préréglage (`GUIDE_VOICE`) sont modifiables dans `src/worldCode.js` ; relance ensuite `npm run build`. L'audibilité, la lisibilité et le rythme restent à vérifier dans Bloxd.
 
+## Ambiance
+
+- La réceptionniste affiche « Open game menu » quand on la vise ; l’interaction native ouvre le shop à portée (4 blocs maximum).
+- À l’accueil, `Slow-Motion-Bensound` est sélectionnée avec l’option `music`, comme dans Dungeon Break. Pendant une partie (y compris le chargement), l’option est forcée à `null` environ toutes les 4 secondes. Au retour à l’accueil, le morceau revient ; sa lecture et sa répétition effectives restent à vérifier dans Bloxd.
+- Une bonne réponse joue `suspenseRiser` pour chaque membre ; des sons inquiétants de la liste configurée sont tirés toutes les 30 à 65 secondes de jeu actif, au même moment pour le groupe.
+- La salle centrale émet des particules tombantes uniquement près des joueurs présents dans ce chunk : une émission par groupe proche, toutes les 1,5 secondes, avec au maximum quatre émissions par partie. Pas de particules dans les ascenseurs ou au chargement.
+- À partir de la salle 2, le narrateur commente parfois le numéro ou l’ambiance. Il attend qu’aucun guide ne soit ouvert pour chaque destinataire ; il ne coupe jamais le tutoriel ni `/guide`. Ses interventions sont espacées de 55 à 110 secondes de jeu actif, et s’interrompent à la transition ou à la sortie.
+- Les sons, particules, libellés et dialogues reposent sur les API Bloxd ; leur rendu, leur volume, les noms des sons et les performances restent à vérifier en jeu.
+
 ## Coordonnées configurées
 
 Les coordonnées de chunks ci-dessous sont celles des modèles originaux ; un chunk fait 32 × 32 × 32 blocs. La disposition des modèles est indépendante de celle de la partie : dans la copie, la salle est placée entre les deux couloirs.
