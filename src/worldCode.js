@@ -57,6 +57,7 @@ const LOAD_TIMEOUT = 700;
 const SCAN_PER_TICK = 64;
 const WARM_TICKS = 2;
 const COPY_RETRIES = 3;
+const VERIFY_WAIT_TICKS = 5;
 const TEXT_STYLES = {
   body: { color: "#e6e9ee" },
   muted: { color: "#aab3c1" },
@@ -282,8 +283,10 @@ function chooseOrigin(fixedLobby) {
   return null;
 }
 function read(p) { return api.getBlock(p[0], p[1], p[2]); }
+// Bloxd peut signaler un chunk indisponible par null ou par "Unloaded".
+function loadedBlock(block) { return typeof block === "string" && block !== "Unloaded"; }
 function queueCopy(run, source, destination) {
-  run.queue.push({ source, destination, age: 0, phase: "load", retries: 0, scanIndex: 0, probe: null });
+  run.queue.push({ source, destination, age: 0, phase: "load", retries: 0, verifyTicks: 0, scanIndex: 0, probe: null });
 }
 function cleanupRoom(run) {
   if (!run || typeof run.roomCleanup !== "function") return;
@@ -365,30 +368,39 @@ function processCopy(run) {
   const job = run.queue[0];
   if (!job) return true;
   job.age++;
-  if (job.age > LOAD_TIMEOUT) throw Error("A chunk could not be loaded.");
+  if (job.age > LOAD_TIMEOUT) {
+    try {
+      const sourceState = read(job.source), destState = read(job.destination);
+      api.log("NO EXIT | chunk timeout: phase=" + job.phase + " source=" + job.source.join(",") + " (" + sourceState + ") destination=" + job.destination.join(",") + " (" + destState + ")");
+    } catch (_) {}
+    throw Error("A chunk could not be loaded.");
+  }
   if (job.phase === "load") {
     // Une lecture demande les chunks. Attendre avant la recherche / copie.
     const source = read(job.source);
     const dest = read(job.destination);
-    if (job.age <= WARM_TICKS || source == null || dest == null) return false;
+    if (job.age <= WARM_TICKS || !loadedBlock(source) || !loadedBlock(dest)) return false;
     job.phase = "scan";
+    job.age = 0;
   }
   if (job.phase === "scan") {
     for (let n = 0; n < SCAN_PER_TICK && job.scanIndex < CHUNK ** 3; n++) {
       const local = probeLocal(job.scanIndex);
       const block = read(plus(job.source, local));
-      if (block == null) return false;
-      job.scanIndex++;
+      if (!loadedBlock(block)) return false;
       // Les liquides peuvent s'écouler et ne sont pas des témoins fiables.
       if (block !== "Air" && !/water|lava/i.test(block)) {
         job.probe = local;
         job.expected = block;
         const destProbe = plus(job.destination, local);
-        if (read(destProbe) == null) return false;
+        if (!loadedBlock(read(destProbe))) return false;
         api.setBlock(destProbe[0], destProbe[1], destProbe[2], "Air");
         job.phase = "copy";
+        job.age = 0;
         return false;
       }
+      job.scanIndex++;
+      job.age = 0; // La recherche avance : ne pas confondre progrès et blocage.
     }
     if (job.scanIndex >= CHUNK ** 3) throw Error("The template is empty or contains no suitable verification block.");
     return false;
@@ -397,15 +409,27 @@ function processCopy(run) {
   const destProbe = plus(job.destination, job.probe);
   if (job.phase === "copy") {
     const source = read(sourceProbe);
-    if (source == null || read(destProbe) !== "Air") return false;
+    const dest = read(destProbe);
+    if (!loadedBlock(source) || !loadedBlock(dest) || dest !== "Air") return false;
     if (source !== job.expected) throw Error("The template verification block has changed.");
     api.copyChunk(job.source, job.destination);
     job.phase = "verify";
+    job.age = 0;
+    job.verifyTicks = 0;
     return false;
   }
-  if (read(destProbe) === job.expected) { run.queue.shift(); return run.queue.length === 0; }
-  if (++job.retries >= COPY_RETRIES) throw Error("A chunk copy failed.");
+  const dest = read(destProbe);
+  if (!loadedBlock(dest)) return false; // Redemande le chunk sans compter un échec de copie.
+  if (dest === job.expected) { run.queue.shift(); return run.queue.length === 0; }
+  if (++job.verifyTicks < VERIFY_WAIT_TICKS) return false;
+  if (++job.retries >= COPY_RETRIES) {
+    try { api.log("NO EXIT | chunk copy failed: source=" + job.source.join(",") + " destination=" + job.destination.join(",") + " probe=" + destProbe.join(",")); } catch (_) {}
+    throw Error("A chunk copy failed.");
+  }
+  // Une tentative peut avoir laissé un autre bloc à l'emplacement du témoin.
+  if (dest !== "Air") api.setBlock(destProbe[0], destProbe[1], destProbe[2], "Air");
   job.phase = "copy";
+  job.age = 0;
   return false;
 }
 function advance(id, run) {
