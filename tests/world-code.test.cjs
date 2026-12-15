@@ -962,3 +962,74 @@ test('particules plafonnées à quatre émissions par partie même avec plusieur
   s.evalCode('runs.get("p").particleTimer=1'); s.ctx.tick(50);
   assert.equal(s.particles.length,4);
 });
+
+test('source et destination Unloaded : getBlock redemande les deux chunks avant toute écriture et copie', () => {
+  const s=setup({lobbyName:'no_exit-v1'}); let sourceReady=false, destReady=false;
+  const get=s.ctx.api.getBlock, set=s.ctx.api.setBlock; const reads=[], writes=[];
+  s.ctx.api.getBlock=(x,y,z)=>{
+    const p=[x,y,z], c=origin(p); reads.push(p);
+    if (key(c)==='0,32,0' && !sourceReady) return 'Unloaded';
+    if (key(c)==='4096,992,4096' && !destReady) return 'Unloaded';
+    return get(x,y,z);
+  };
+  s.ctx.api.setBlock=(...args)=>{writes.push(args); return set(...args);};
+  s.ctx.onPlayerJoin('p'); solo(s.ctx,'p'); ticks(s.ctx,12);
+  assert.ok(reads.filter(p=>key(p)==='0,32,0').length>=3);
+  assert.ok(reads.filter(p=>key(p)==='4096,992,4096').length>=3);
+  assert.equal(s.copies.length,0); assert.equal(writes.length,0);
+  sourceReady=true; ticks(s.ctx,10); assert.equal(s.copies.length,0); assert.equal(writes.length,0);
+  destReady=true; ticks(s.ctx,25);
+  assert.equal(s.copies.length,3); assert.equal(s.evalCode('runs.get("p").state'),'playing');
+});
+test('Unloaded pendant la recherche : ne jamais le choisir comme témoin et ne pas oublier un témoin si la destination se décharge', () => {
+  const s=setup({lobbyName:'no_exit-v1'}); const get=s.ctx.api.getBlock; let sourceBlocked=true, destBlocked=false;
+  s.ctx.api.getBlock=(x,y,z)=>{
+    if (key([x,y,z])==='16,32,16' && sourceBlocked) return 'Unloaded';
+    if (key([x,y,z])==='4112,992,4112' && destBlocked) return 'Unloaded';
+    return get(x,y,z);
+  };
+  s.ctx.onPlayerJoin('p'); solo(s.ctx,'p'); ticks(s.ctx,6);
+  assert.equal(s.evalCode('runs.get("p").queue[0].scanIndex'),0);
+  assert.equal(s.evalCode('runs.get("p").queue[0].phase'),'scan'); assert.equal(s.copies.length,0);
+  sourceBlocked=false; destBlocked=true; ticks(s.ctx,6);
+  assert.equal(s.evalCode('runs.get("p").queue[0].scanIndex'),0);
+  assert.equal(s.copies.length,0);
+  destBlocked=false; ticks(s.ctx,25);
+  assert.equal(s.copies.length,3); assert.equal(s.evalCode('runs.get("p").state'),'playing');
+});
+test('vérification Unloaded : attendre le retour du chunk sans déclarer de succès ni épuiser les tentatives', () => {
+  const s=setup({lobbyName:'no_exit-v1'}); const get=s.ctx.api.getBlock; let blocked=true;
+  s.ctx.api.getBlock=(x,y,z)=>{
+    if (blocked && key([x,y,z])==='4112,992,4112' && s.copies.length>0) return 'Unloaded';
+    return get(x,y,z);
+  };
+  s.ctx.onPlayerJoin('p'); solo(s.ctx,'p'); ticks(s.ctx,30);
+  assert.equal(s.copies.length,1);
+  assert.equal(s.evalCode('runs.get("p").state'),'loading');
+  assert.equal(s.evalCode('runs.get("p").queue[0].retries'),0);
+  assert.equal(s.boardWrites.length,0);
+  blocked=false; ticks(s.ctx,25);
+  assert.equal(s.copies.length,3); assert.equal(s.evalCode('runs.get("p").state'),'playing');
+});
+test('diagnostic de délai : phase, origine, destination et état du chunk', () => {
+  const s=setup({lobbyName:'no_exit-v1'}), get=s.ctx.api.getBlock;
+  s.ctx.api.getBlock=(x,y,z)=>key(origin([x,y,z]))==='0,32,0' ? 'Unloaded' : get(x,y,z);
+  s.ctx.onPlayerJoin('p'); solo(s.ctx,'p'); ticks(s.ctx,705);
+  assert.equal(s.copies.length,0); assert.equal(s.evalCode('runs.size'),0);
+  assert.match(s.logs.join(' '),/phase=load source=0,32,0 \(Unloaded\) destination=4096,992,4096/);
+  assert.match(s.messages.at(-1)[1],/chunk could not be loaded/);
+});
+
+test('un chargement lent suivi d’une longue recherche active ne dépasse pas un délai cumulé', () => {
+  const s=setup({lobbyName:'no_exit-v1'}), get=s.ctx.api.getBlock; let ready=false;
+  s.ctx.api.getBlock=(x,y,z)=>{
+    if (key(origin([x,y,z]))==='0,32,0') return ready ? 'Air' : 'Unloaded';
+    return get(x,y,z);
+  };
+  s.ctx.onPlayerJoin('p'); solo(s.ctx,'p'); ticks(s.ctx,300);
+  ready=true; ticks(s.ctx,450);
+  assert.equal(s.evalCode('runs.get("p").state'),'loading');
+  assert.ok(s.evalCode('runs.get("p").queue[0].scanIndex')>=28000);
+  ticks(s.ctx,100); assert.equal(s.evalCode('runs.size'),0);
+  assert.match(s.messages.at(-1)[1],/template is empty/);
+});
