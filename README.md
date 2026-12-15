@@ -5,7 +5,7 @@ Base de World Code pour un hôtel à anomalies, inspirée du principe de copie d
 ## Installer et tester
 
 1. Dans un **monde de test**, copie [`world-code/worldCode.js`](world-code/worldCode.js), la version compressée prête à l’emploi, dans le World Code Bloxd (`F8`), puis sauvegarde.
-2. À la connexion, le joueur arrive en `[16, 3, 3]`. Clique sur le NPC « NO EXIT | Reception » à `[19.5, 3, 21.5]`, créé par le code.
+2. À la connexion, le joueur arrive en `[16, 3, 3]`. Clique sur le NPC « Reception » à `[19.5, 3, 21.5]`, créé par le code.
 3. Explore la première salle, puis clique sur le bouton « anomalie » dans l'ascenseur d'entrée ou sur le bouton « aucune anomalie » dans l'ascenseur de sortie.
 
 Les coordonnées et le comportement des boutons doivent encore être **validés en jeu**. Le code interprète chaque bouton comme un bloc cliquable aux coordonnées fournies ; aucun bloc ni aucun bâtiment n'est créé par le code. Si le NPC n'apparaît pas, vérifie les protections et la limite de mobs. Quitter ou mourir termine la partie. Les parties ne survivent pas à un redémarrage du World Code.

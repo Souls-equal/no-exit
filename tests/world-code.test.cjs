@@ -77,8 +77,10 @@ test('boutons translatés, réponse normale correcte, puis anomalie trouvée', (
   // Entrer dans le couloir ne déclenche plus rien.
   s.positions.set('p', exitButton(at)); ticks(s.ctx,3); assert.equal(s.copies.length,3);
   s.evalCode('NO_EXIT.normalChance = 0; Math.random = () => 0.5');
+  const before = s.messages.length;
   click(s.ctx,'p',exitButton(at));
-  assert.match(s.messages.at(-2)[1], /Correct answer/);
+  assert.equal(s.messages.length, before + 1);
+  assert.match(s.messages.at(-1)[1], /Correct answer\.\nThe elevator is going up…/);
   assert.deepEqual(s.positions.get('p'), translated(at,[29,35,17]));
   click(s.ctx,'p',exitButton(at)); // ignored during load
   ticks(s.ctx,10); assert.equal(s.copies.length,4);
@@ -86,7 +88,10 @@ test('boutons translatés, réponse normale correcte, puis anomalie trouvée', (
   assert.deepEqual(s.copies[3][1],s.copies[1][1]);
   assert.equal(s.evalCode('runs.get("p").floor'),2);
   assert.equal(s.evalCode('runs.get("p").isAnomaly'),true);
-  click(s.ctx,'p',translated(at,[28,36,14])); assert.match(s.messages.at(-2)[1],/Correct answer/);
+  const beforeAnomaly = s.messages.length;
+  click(s.ctx,'p',translated(at,[28,36,14]));
+  assert.equal(s.messages.length, beforeAnomaly + 1);
+  assert.match(s.messages.at(-1)[1], /Correct answer\.\nThe elevator is going up…/);
   assert.equal(s.evalCode('runs.get("p").floor'),3);
 });
 test('fausse anomalie : retour au spawn, partie annulée et redémarrage possible', () => {
@@ -308,7 +313,7 @@ test('les identifiants d’anomalie dupliqués sont refusés', () => {
 test('nettoyage du mob à chaque changement de salle, avant la copie suivante', () => {
   const s=setup(), spawned=[], despawned=[];
   s.ctx.api.attemptSpawnMob = (type,x,y,z,opts) => {
-    if (opts.name === 'NO EXIT | Reception') return 'npc';
+    if (opts.name === 'Reception') return 'npc';
     const id='mob'+spawned.length; spawned.push({id, pos:[x,y,z]}); return id;
   };
   s.ctx.api.despawnMob = id => despawned.push(id);
@@ -381,14 +386,13 @@ test('les messages de jeu et la réception sont en anglais', () => {
   const s=setup(), npc=[];
   s.ctx.api.attemptSpawnMob=(type,x,y,z,opts) => { npc.push(opts.name); return 'npc'; };
   start(s);
-  assert.equal(npc[0], 'NO EXIT | Reception');
+  assert.equal(npc[0], 'Reception');
   assert.match(s.messages[0][1], /Welcome.*receptionist.*\/guide/);
   assert.match(s.messages[1][1], /Preparing the hotel/);
   assert.match(s.messages.at(-1)[1], /Floor 1.*explore the room/);
   const entrance=s.copies[0][1];
   click(s.ctx,'p',exitButton(entrance));
-  assert.match(s.messages.at(-2)[1], /Correct answer/);
-  assert.match(s.messages.at(-1)[1], /elevator is going up/);
+  assert.match(s.messages.at(-1)[1], /Correct answer\.\nThe elevator is going up…/);
 });
 test('les erreurs de configuration visibles par le joueur sont en anglais', () => {
   const cases = [
