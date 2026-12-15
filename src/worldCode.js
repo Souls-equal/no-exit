@@ -552,10 +552,15 @@ onPlayerClick = (id, alt, x, y, z, block, target) => {
   run.floor++;
   try { advance(id, run); } catch (e) { fail(id, e.message || "An error occurred while preparing the room."); }
 };
-// Bloquer l'usage des lits et trappes sans confondre "Bedrock" avec un lit.
+// Bloquer les lits sans confondre "Bedrock" avec un lit.
 onPlayerAttemptAltAction = (id, x, y, z, block, target) => {
-  if (target == null && typeof block === "string" &&
-      (/(?:^|[ _])Bed(?:$|[ _|])/.test(block) || block.includes("Trapdoor"))) return "preventAction";
+  if (target == null && typeof block === "string" && /(?:^|[ _])Bed(?:$|[ _|])/.test(block)) return "preventAction";
+};
+// L'ouverture ou la fermeture d'une trappe modifie son état de bloc.
+// Ne pas empêcher de placer ou de casser les trappes dans le monde d'édition.
+onPlayerChangeBlock = (id, x, y, z, fromBlock, toBlock) => {
+  if (typeof fromBlock === "string" && typeof toBlock === "string" &&
+      fromBlock.includes("Trapdoor") && toBlock.includes("Trapdoor")) return "preventChange";
 };
 // Désactiver les dégâts entre joueurs, y compris hors d’une partie.
 onPlayerDamagingOtherPlayer = () => "preventDamage";

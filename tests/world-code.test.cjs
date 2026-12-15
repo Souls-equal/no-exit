@@ -722,12 +722,26 @@ test('le PvP est bloqué partout sans modifier les dégâts infligés aux mobs',
   assert.equal(s.ctx.onPlayerDamagingOtherPlayer('p','q',10,'Arrow'), 'preventDamage');
 });
 
-test('alt action : lits et trappes bloqués, autres interactions préservées', () => {
+test('alt action : lits bloqués, autres interactions préservées', () => {
   const s=setup(), attempt=(block,target=null) => s.ctx.onPlayerAttemptAltAction('p',1,2,3,block,target);
-  for (const block of ['White Bed','Red Bed','_White Bed Head','_Light Blue Bed Head|meta|rot1','Maple Trapdoor','Cedar Trapdoor|meta|rot2|open'])
+  for (const block of ['White Bed','Red Bed','_White Bed Head','_Light Blue Bed Head|meta|rot1'])
     assert.equal(attempt(block),'preventAction',block);
-  for (const block of ['Bedrock','Maple Door','Button','Chest','Air','Bread Block',undefined,null])
+  for (const block of ['Bedrock','Maple Door','Button','Chest','Air','Bread Block','Maple Trapdoor','Cedar Trapdoor|meta|rot2|open',undefined,null])
     assert.equal(attempt(block),undefined,String(block));
   assert.equal(attempt('White Bed','npc'),undefined);
   assert.equal(attempt('Maple Trapdoor','npc'),undefined);
+});
+
+
+test('changement de bloc : ouverture et fermeture des trappes refusées sans bloquer pose ni destruction', () => {
+  const s=setup(), change=(from,to) => s.ctx.onPlayerChangeBlock('p',1,2,3,from,to);
+  assert.equal(change('Maple Trapdoor','Maple Trapdoor'),'preventChange');
+  assert.equal(change('Cedar Trapdoor|meta|rot2|closed','Cedar Trapdoor|meta|rot2|open'),'preventChange');
+  assert.equal(change('Cedar Trapdoor|meta|rot2|open','Cedar Trapdoor|meta|rot2|closed'),'preventChange');
+  assert.equal(change('Air','Maple Trapdoor'),undefined);
+  assert.equal(change('Maple Trapdoor','Air'),undefined);
+  assert.equal(change('Maple Door','Maple Door'),undefined);
+  assert.equal(change('Bedrock','Stone'),undefined);
+  assert.equal(change(null,'Maple Trapdoor'),undefined);
+  assert.equal(change('Maple Trapdoor',undefined),undefined);
 });
