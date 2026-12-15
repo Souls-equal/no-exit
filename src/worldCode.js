@@ -58,6 +58,8 @@ const SCAN_PER_TICK = 64;
 const WARM_TICKS = 2;
 const COPY_RETRIES = 3;
 const VERIFY_WAIT_TICKS = 5;
+const ARRIVAL_CHECK_MS = 400;
+const ARRIVAL_ATTEMPTS = 2;
 const TEXT_STYLES = {
   body: { color: "#e6e9ee" },
   muted: { color: "#aab3c1" },
@@ -315,6 +317,7 @@ function endRun(id) {
   runs.delete(id);
   run.members.delete(id);
   run.tutorials.delete(id);
+  run.arrivals.delete(id);
   clearButtonArrows(id);
   if (run.members.size === 0) cleanupRoom(run);
 }
@@ -339,7 +342,7 @@ function begin(id, members = [id]) {
   catch (_) { msg(id, "Could not identify the lobby. Please try again.", "alert"); return false; }
   const site = chooseOrigin(fixedLobby);
   if (!site || site.error) { msg(id, site?.error || "Could not reserve a game area.", "alert"); return false; }
-  const run = { ...site, members: new Set(members), tutorials: new Map(members.map(member => [member, [false, false]])), queue: [], floor: 1, state: "loading", isAnomaly: false, roomId: "default", roomCleanup: null, soundTimer: randomDelay(30000, 65000), voiceTimer: randomDelay(55000, 110000), particleTimer: PARTICLE_INTERVAL_MS };
+  const run = { ...site, members: new Set(members), tutorials: new Map(members.map(member => [member, [false, false]])), arrivals: new Map(), queue: [], floor: 1, state: "loading", isAnomaly: false, roomId: "default", roomCleanup: null, soundTimer: randomDelay(30000, 65000), voiceTimer: randomDelay(55000, 110000), particleTimer: PARTICLE_INTERVAL_MS };
   const t = NO_EXIT.templates;
   queueCopy(run, t.entrance, run.targets[0]);
   queueCopy(run, t.room, run.targets[1]);
@@ -434,17 +437,47 @@ function processCopy(run) {
 }
 function advance(id, run) {
   run.state = "loading"; // Bloquer immédiatement tous les autres clics.
+  run.arrivals.clear();
   for (const member of run.members) stopGuide(member);
   cleanupRoom(run);
   if (!run.members.size) return;
   // Tous les joueurs quittent la salle avant qu'elle soit remplacée.
-  for (const member of run.members) api.setPosition(member, translateEntrance(run, NO_EXIT.elevatorSpawn));
+  for (const member of run.members) { try { api.setPosition(member, translateEntrance(run, NO_EXIT.elevatorSpawn)); } catch (_) {} }
   const room = selectRoom();
   run.roomId = room.id;
   run.isAnomaly = room.id !== "default";
   queueCopy(run, room.source, run.targets[1]);
   for (const member of run.members) playFor(member, "suspenseRiser", 0.6);
   for (const member of run.members) msg(member, [part("Correct answer.\n", "accent"), part("The elevator", "accent"), part(" is going up…", "muted")]);
+}
+// Vérification éphémère : ne plus suivre ni repositionner après l'arrivée.
+function tryFloorArrival(id, run) {
+  try { api.setPosition(id, translateEntrance(run, NO_EXIT.elevatorSpawn)); } catch (_) {}
+}
+function tickFloorArrivals(run, elapsed) {
+  for (const [id, arrival] of run.arrivals) {
+    let pos;
+    try { pos = api.getPosition(id); } catch (_) {}
+    if (vector(pos) && run.targets.some(target => same(chunkOrigin(pos), target))) {
+      run.arrivals.delete(id); // Liberté de mouvement dès l'arrivée confirmée.
+      continue;
+    }
+    arrival.elapsed += elapsed;
+    if (arrival.elapsed < ARRIVAL_CHECK_MS) continue;
+    arrival.elapsed = 0;
+    if (arrival.attempts < ARRIVAL_ATTEMPTS) {
+      arrival.attempts++;
+      tryFloorArrival(id, run);
+      continue;
+    }
+    // L'échec est individuel ; les autres membres peuvent continuer.
+    try { api.log("NO EXIT | arrival failed for " + id + " at " + run.targets[0].join(",")); } catch (_) {}
+    stopGuide(id);
+    endRun(id);
+    try { api.setPosition(id, NO_EXIT.lobby); } catch (_) {}
+    applyMusic(id, true);
+    try { msg(id, "Could not reach the floor. Returning to the lobby.", "alert"); } catch (_) {}
+  }
 }
 // Chaque joueur reçoit son propre tutoriel à l'entrée réelle dans la salle.
 function maybeStartRoomGuide(id, run) {
@@ -482,7 +515,7 @@ function gameTick(ms) {
     try {
       if (run.state === "loading") {
         // Après le premier étage, garder le joueur hors du chunk remplacé.
-        if (run.floor > 1) for (const member of run.members) api.setPosition(member, translateEntrance(run, NO_EXIT.elevatorSpawn));
+        if (run.floor > 1) for (const member of run.members) { try { api.setPosition(member, translateEntrance(run, NO_EXIT.elevatorSpawn)); } catch (_) {} }
         if (processCopy(run)) {
           const roomOrigin = run.targets[1];
           const [x, y, z] = plus(roomOrigin, [16, 4, 16]);
@@ -497,7 +530,8 @@ function gameTick(ms) {
           updateFloorBoard(run);
           run.state = "playing";
           for (const member of run.members) {
-            api.setPosition(member, translateEntrance(run, NO_EXIT.elevatorSpawn));
+            run.arrivals.set(member, { attempts: 1, elapsed: 0 });
+            tryFloorArrival(member, run);
             // Une seule fois à l'arrivée, sans verrouiller la caméra ensuite.
             try { api.setCameraDirection(member, [-1, 0, 0]); } catch (_) {}
             showButtonArrows(member, run);
@@ -506,6 +540,8 @@ function gameTick(ms) {
         }
       }
       if (run.state === "playing") {
+        tickFloorArrivals(run, elapsed);
+        if (!run.members.size) continue;
         for (const member of run.members) maybeStartRoomGuide(member, run);
         tickAmbience(run, elapsed);
       }
