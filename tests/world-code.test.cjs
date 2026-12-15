@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const code = fs.readFileSync('world-code/worldCode.js', 'utf8');
+const code = fs.readFileSync(process.env.NO_EXIT_TEST_CODE || 'src/worldCode.js', 'utf8');
 const key = p => p.join(',');
 const origin = p => p.map(n => Math.floor(n / 32) * 32);
 function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWorks = true} = {}) {
@@ -42,6 +42,12 @@ function click(ctx,id,pos) { ctx.onPlayerClick(id,false,...pos,'Button',null); }
 function start(s,id='p') { s.ctx.onPlayerJoin(id); s.ctx.onPlayerClick(id,false,0,0,0,null,'npc'); ticks(s.ctx, 25); }
 function translated(origin, position) { return origin.map((n,i) => n + position[i] - [0,32,0][i]); }
 function exitButton(origin) { return origin.map((n,i) => n + [-61,4,18][i]); }
+function enterRoom(s,id='p') {
+  const room=Array.from(s.evalCode(`runs.get(${JSON.stringify(id)}).targets[1]`));
+  s.positions.set(id,room.map((n,i) => n + [16,4,16][i]));
+  ticks(s.ctx,1);
+}
+
 
 test('coordonnées de chunk converties une seule fois, y compris négatives', () => {
   const s=setup();
@@ -144,18 +150,28 @@ test('déconnexion et coexistence de plusieurs parties', () => {
 });
 
 
-test('guide au join : voix sombre lente, consignes complètes et fermeture', () => {
+test('tutoriel en deux étapes : uniquement en entrant dans les deux premières salles', () => {
   const s=setup(); s.ctx.onPlayerJoin('p');
-  const first=s.dialogues.at(-1);
-  assert.equal(first[0],'p'); assert.equal(first[1],'dialogue');
-  assert.equal(first[2].speakerName,'The Voice');
-  assert.equal(first[2].voice.pitchHz,85); assert.equal(first[2].voice.syllableMs,110);
-  const firstLine=first[2].line;
-  assert.match(firstLine,/receptionist/);
-  for (let i=1; i<6; i++) s.ctx.tick(8500);
+  assert.equal(s.dialogues.length,0); // aucun tutoriel au lobby
+  s.ctx.onPlayerClick('p',false,0,0,0,null,'npc'); ticks(s.ctx,25);
+  assert.equal(s.dialogues.length,0); // ni dans l'ascenseur de départ
+  const entrance=s.copies[0][1];
+  enterRoom(s);
+  let line=s.dialogues.at(-1);
+  assert.equal(line[0],'p'); assert.equal(line[1],'dialogue');
+  assert.equal(line[2].speakerName,'The Voice');
+  assert.equal(line[2].voice.pitchHz,85); assert.equal(line[2].voice.syllableMs,110);
+  assert.match(line[2].line,/room.*normal.*Remember/);
+  s.ctx.tick(8500);
+  assert.match(s.dialogues.at(-1)[2].line,/nothing.*exit elevator/i);
+  click(s.ctx,'p',exitButton(entrance));
+  assert.equal(s.dialogues.at(-1)[2],null); // ne pas continuer la première étape pendant le chargement
+  ticks(s.ctx,10); assert.equal(s.dialogues.at(-1)[2],null); // deuxième ascenseur
+  enterRoom(s);
+  assert.match(s.dialogues.at(-1)[2].line,/changed.*strange/);
+  for (let i=0; i<3; i++) s.ctx.tick(8500);
   const lines=s.dialogues.filter(d => d[2] !== null).map(d => d[2].line);
   assert.equal(lines.length,6);
-  assert.match(lines.join(' '),/first room.*normal/);
   assert.match(lines.join(' '),/anomaly.*entrance/);
   assert.match(lines.join(' '),/Nothing unusual.*exit/);
   assert.match(lines.join(' '),/mistake.*lobby/);
@@ -163,9 +179,9 @@ test('guide au join : voix sombre lente, consignes complètes et fermeture', () 
   assert.equal(s.dialogues.at(-1)[2],null);
   assert.equal(s.evalCode('guides.size'),0);
 });
-test('guide indépendant pour chaque joueur, relançable et arrêtable', () => {
-  const s=setup(); s.ctx.onPlayerJoin('p'); s.ctx.tick(5000); s.ctx.onPlayerJoin('q');
-  s.ctx.tick(3500);
+test('guide indépendant par joueur, relançable et arrêtable', () => {
+  const s=setup(); start(s,'p'); enterRoom(s,'p'); s.ctx.tick(2500);
+  start(s,'q'); enterRoom(s,'q'); s.ctx.tick(4700);
   assert.equal(s.evalCode('guides.get("p").index'),1);
   assert.equal(s.evalCode('guides.get("q").index'),0);
   assert.equal(s.ctx.playerCommand('p','/guide'),true);
@@ -177,8 +193,8 @@ test('guide indépendant pour chaque joueur, relançable et arrêtable', () => {
   s.ctx.onPlayerLeave('q'); assert.equal(s.evalCode('guides.size'),0);
   const count=s.dialogues.length; s.ctx.tick(8500); assert.equal(s.dialogues.length,count);
 });
-test('le guide continue pendant la préparation, puis s’arrête en cas de défaite', () => {
-  const s=setup(); start(s); const at=s.copies[0][1];
+test('le guide de salle s’arrête en cas de défaite', () => {
+  const s=setup(); start(s); const at=s.copies[0][1]; enterRoom(s);
   assert.equal(s.evalCode('guides.has("p")'),true);
   click(s.ctx,'p',translated(at,[28,36,14]));
   assert.equal(s.evalCode('guides.has("p")'),false);
@@ -186,16 +202,48 @@ test('le guide continue pendant la préparation, puis s’arrête en cas de déf
   const count=s.dialogues.length; s.ctx.tick(8500); assert.equal(s.dialogues.length,count);
 });
 test('une API de dialogue indisponible ne bloque pas le jeu', () => {
-  const s=setup({dialogueWorks:false}); start(s);
+  const s=setup({dialogueWorks:false}); start(s); enterRoom(s);
   assert.equal(s.evalCode('guides.size'),0);
   assert.equal(s.evalCode('runs.get("p").state'),'playing');
   assert.equal(s.copies.length,3);
 });
 test('respawn et fermeture nettoient le guide', () => {
-  const s=setup(); s.ctx.onPlayerJoin('p'); s.ctx.onPlayerJoin('q');
+  const s=setup(); start(s,'p'); start(s,'q'); enterRoom(s,'p'); enterRoom(s,'q');
   s.ctx.onRespawnRequest('p'); assert.equal(s.evalCode('guides.has("p")'),false);
   s.ctx.onClose(); assert.equal(s.evalCode('guides.size'),0);
   assert.equal(s.dialogues.at(-1)[0],'q'); assert.equal(s.dialogues.at(-1)[2],null);
+});
+test('tutoriel non répété dans une salle, mais rejoué à chaque nouvelle partie', () => {
+  const s=setup(); start(s); let entrance=s.copies[0][1]; enterRoom(s);
+  assert.match(s.dialogues.at(-1)[2].line,/Remember/);
+  s.ctx.playerCommand('p','guide stop'); const count=s.dialogues.length;
+  s.positions.set('p',translated(entrance,[29,35,17])); ticks(s.ctx,2); enterRoom(s);
+  assert.equal(s.dialogues.length,count);
+  click(s.ctx,'p',translated(entrance,[28,36,14]));
+  s.ctx.onPlayerClick('p',false,0,0,0,null,'npc'); ticks(s.ctx,25);
+  const countBefore=s.dialogues.length;
+  assert.equal(s.evalCode('runs.get("p").floor'),1);
+  assert.equal(s.evalCode('guides.has("p")'),false); // pas encore entré
+  enterRoom(s);
+  assert.ok(s.dialogues.length>countBefore);
+  assert.match(s.dialogues.at(-1)[2].line,/Remember/);
+});
+test('le tutoriel automatique ne revient pas aux salles ultérieures normales', () => {
+  const s=setup(); start(s); const entrance=s.copies[0][1];
+  s.evalCode('NO_EXIT.normalChance = 1'); enterRoom(s);
+  click(s.ctx,'p',exitButton(entrance)); ticks(s.ctx,10); enterRoom(s);
+  assert.match(s.dialogues.at(-1)[2].line,/changed.*strange/);
+  click(s.ctx,'p',exitButton(entrance)); ticks(s.ctx,10);
+  const count=s.dialogues.length; enterRoom(s);
+  assert.equal(s.evalCode('runs.get("p").floor'),3);
+  assert.equal(s.dialogues.length,count);
+});
+test('la commande guide rejoue toutes les consignes même au lobby', () => {
+  const s=setup(); s.ctx.onPlayerJoin('p'); assert.equal(s.dialogues.length,0);
+  assert.equal(s.ctx.playerCommand('p','/guide'),true);
+  for (let i=0; i<6; i++) s.ctx.tick(8500);
+  assert.equal(s.dialogues.filter(d=>d[2] !== null).length,6);
+  assert.equal(s.dialogues.at(-1)[2],null);
 });
 
 
