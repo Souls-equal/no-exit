@@ -129,7 +129,7 @@ test('boutons translatés, réponse normale correcte, puis anomalie trouvée', (
   assert.match(s.messages.at(-1)[1], /Correct answer\.\nThe elevator is going up…/);
   assert.deepEqual(s.positions.get('p'), normalButton(at)); // Le fondu précède la téléportation.
   click(s.ctx,'p',normalButton(at)); // ignored during load
-  ticks(s.ctx,10); assert.equal(s.copies.length,4);
+  ticks(s.ctx,30); assert.equal(s.copies.length,4);
   assert.deepEqual(s.copies[3][0],[512,32,0]);
   assert.deepEqual(s.copies[3][1],s.copies[1][1]);
   assert.equal(s.evalCode('runs.get("p").floor'),2);
@@ -155,7 +155,7 @@ test('anomalie manquée : arrêt individuel sans copie supplémentaire', () => {
   const s=setup(); start(s,'p'); start(s,'q');
   const pAt=s.copies[0][1], qFloor=s.evalCode('runs.get("q").floor');
   s.evalCode('NO_EXIT.normalChance = 0; Math.random = () => 0.5');
-  click(s.ctx,'p',normalButton(pAt)); ticks(s.ctx,10);
+  click(s.ctx,'p',normalButton(pAt)); ticks(s.ctx,30);
   assert.equal(s.evalCode('runs.get("p").isAnomaly'),true);
   const before=s.copies.length;
   click(s.ctx,'p',normalButton(pAt));
@@ -219,7 +219,7 @@ test('tutoriel en deux étapes : uniquement en entrant dans les deux premières 
   assert.match(s.dialogues.at(-1)[2].line,/nothing.*entrance elevator/i);
   click(s.ctx,'p',normalButton(entrance));
   assert.equal(s.dialogues.at(-1)[2],null); // ne pas continuer la première étape pendant le chargement
-  ticks(s.ctx,10); assert.equal(s.dialogues.at(-1)[2],null); // deuxième ascenseur
+  ticks(s.ctx,30); assert.equal(s.dialogues.at(-1)[2],null); // deuxième ascenseur
   enterRoom(s);
   assert.match(s.dialogues.at(-1)[2].line,/changed.*strange/);
   for (let i=0; i<3; i++) s.ctx.tick(8500);
@@ -284,9 +284,9 @@ test('tutoriel non répété dans une salle, mais rejoué à chaque nouvelle par
 test('le tutoriel automatique ne revient pas aux salles ultérieures normales', () => {
   const s=setup(); start(s); const entrance=s.copies[0][1];
   s.evalCode('NO_EXIT.normalChance = 1'); enterRoom(s);
-  click(s.ctx,'p',normalButton(entrance)); ticks(s.ctx,10); enterRoom(s);
+  click(s.ctx,'p',normalButton(entrance)); ticks(s.ctx,30); enterRoom(s);
   assert.match(s.dialogues.at(-1)[2].line,/changed.*strange/);
-  click(s.ctx,'p',normalButton(entrance)); ticks(s.ctx,10);
+  click(s.ctx,'p',normalButton(entrance)); ticks(s.ctx,30);
   const count=s.dialogues.length; enterRoom(s);
   assert.equal(s.evalCode('runs.get("p").floor'),3);
   assert.equal(s.dialogues.length,count);
@@ -319,10 +319,10 @@ test('onRoomEvent : salle 0 puis anomalie et salle normale, centre traduit et un
   s.evalCode('NO_EXIT.normalChance = 0; Math.random = () => 0.5');
   click(s.ctx,'p',normalButton(entrance));
   assert.equal(events.length,1); // pas d'appel tant que la copie n'est pas vérifiée
-  ticks(s.ctx,10);
+  ticks(s.ctx,30);
   assert.deepEqual(events[1],{args:[16,1,...center,'p'], state:'loading', copies:4});
   s.evalCode('NO_EXIT.normalChance = 1');
-  click(s.ctx,'p',anomalyButton(entrance)); ticks(s.ctx,10);
+  click(s.ctx,'p',anomalyButton(entrance)); ticks(s.ctx,30);
   assert.deepEqual(events[2],{args:['default',2,...center,'p'], state:'loading', copies:5});
   ticks(s.ctx,30); assert.equal(events.length,3);
 });
@@ -330,7 +330,7 @@ test('identifiants des anomalies restent stables si une entrée est retirée', (
   const s=setup(), events=[]; s.ctx.onRoomEvent=(...args) => events.push(args);
   start(s); const entrance=s.copies[0][1];
   s.evalCode('NO_EXIT.templates.anomalies.shift(); NO_EXIT.normalChance = 0; Math.random = () => 0');
-  click(s.ctx,'p',normalButton(entrance)); ticks(s.ctx,10);
+  click(s.ctx,'p',normalButton(entrance)); ticks(s.ctx,30);
   assert.equal(events[1][0],3); assert.deepEqual(s.copies[3][0],[96,32,0]);
 });
 test('événement indépendant par joueur et absent en cas de copie ratée ou déconnexion', () => {
@@ -371,7 +371,7 @@ test('nettoyage du mob à chaque changement de salle, avant la copie suivante', 
   assert.equal(spawned.length,1);
   click(s.ctx,'p',normalButton(entrance));
   assert.deepEqual(despawned,[]); assert.equal(s.copies.length,3);
-  ticks(s.ctx,10); assert.deepEqual(despawned,['mob0']); assert.equal(spawned.length,2);
+  ticks(s.ctx,30); assert.deepEqual(despawned,['mob0']); assert.equal(spawned.length,2);
   s.ctx.onPlayerLeave('p'); assert.deepEqual(despawned,['mob0','mob1']);
   s.ctx.onPlayerLeave('p'); assert.deepEqual(despawned,['mob0','mob1']);
 });
@@ -392,7 +392,7 @@ test('exception dans le nettoyage : journalisée, pas de double appel, partie co
   start(s); const entrance=s.copies[0][1];
   click(s.ctx,'p',normalButton(entrance));
   assert.equal(cleanCount,0);
-  ticks(s.ctx,10); assert.match(s.logs.at(-1),/room cleanup.*erreur nettoyage/);
+  ticks(s.ctx,30); assert.match(s.logs.at(-1),/room cleanup.*erreur nettoyage/);
   assert.equal(s.evalCode('runs.get("p").state'),'playing');
   assert.equal(cleanCount,1); s.ctx.onPlayerLeave('p'); assert.equal(cleanCount,2);
 });
@@ -410,7 +410,7 @@ test('le nettoyage est exécuté une seule fois même en cas de réentrance', ()
   const s=setup(); let count=0;
   s.ctx.onRoomEvent=(roomId,roomNum,x,y,z,id) => () => { count++; s.ctx.onPlayerLeave(id); };
   start(s); const entrance=s.copies[0][1];
-  click(s.ctx,'p',normalButton(entrance)); ticks(s.ctx,15);
+  click(s.ctx,'p',normalButton(entrance)); ticks(s.ctx,30);
   assert.equal(count,1); assert.equal(s.evalCode('runs.size'),0); assert.equal(s.copies.length,3);
 });
 
@@ -422,7 +422,7 @@ test('la salle est toujours entre les couloirs et seule elle change à l’étag
   assert.deepEqual(exit,[room[0]-32,room[1],room[2]]);
   assert.deepEqual(s.copies[1][0],[32,32,0]);
   s.evalCode('NO_EXIT.normalChance = 0; Math.random = () => 0');
-  click(s.ctx,'p',normalButton(entry)); ticks(s.ctx,10);
+  click(s.ctx,'p',normalButton(entry)); ticks(s.ctx,30);
   assert.equal(s.copies.length,4);
   assert.deepEqual(s.copies[3][0],[64,32,0]);
   assert.deepEqual(s.copies[3][1],room);
@@ -507,7 +507,7 @@ test('le NPC de réception est réduit après son apparition et après réappari
 });
 test('messages avec segments stylés et sans préfixe NO EXIT', () => {
   const s=setup(); start(s);
-  click(s.ctx,'p',normalButton(s.copies[0][1])); ticks(s.ctx,10);
+  click(s.ctx,'p',normalButton(s.copies[0][1])); ticks(s.ctx,30);
   assert.ok(s.styledMessages.length >= 5);
   for (const [,parts] of s.styledMessages) {
     assert.ok(Array.isArray(parts)); assert.ok(parts.length >= 2);
@@ -538,7 +538,7 @@ test('les deux flèches ciblent le centre des boutons translatés avec les coule
   assert.equal(arrows.size,2);
   assert.deepEqual(arrows.get('no-exit-anomaly'), {pos:anomalyButton(entrance).map(n=>n+0.5), text:null, distance:false, color:'#F4513B'});
   assert.deepEqual(arrows.get('no-exit-normal'), {pos:normalButton(entrance).map(n=>n+0.5), text:null, distance:false, color:'#93EA61'});
-  click(s.ctx,'p',normalButton(entrance)); ticks(s.ctx,10);
+  click(s.ctx,'p',normalButton(entrance)); ticks(s.ctx,30);
   assert.equal(arrows.size,2); assert.equal(s.arrowCalls.length,4);
   assert.deepEqual(arrows.get('no-exit-normal').pos,normalButton(entrance).map(n=>n+0.5));
 });
@@ -605,7 +605,7 @@ test('salon créé, rejoint puis lancé par l’hôte : un seul monde et une pro
   assert.equal(s.evalCode('runs.get("q").state'),'loading');
   assert.deepEqual(s.positions.get('p'),s.positions.get('q'));
   assert.equal(s.messages.slice(messages).filter(([,m])=>m.includes('Correct answer')).length,2);
-  click(s.ctx,'p',normalButton(entrance)); ticks(s.ctx,10);
+  click(s.ctx,'p',normalButton(entrance)); ticks(s.ctx,30);
   assert.equal(s.copies.length,4); assert.equal(s.evalCode('runs.get("p").floor'),2);
   click(s.ctx,'p',normalButton(entrance)); // anomalie manquée, tous perdent
   assert.equal(s.evalCode('runs.size'),0);
@@ -620,7 +620,7 @@ test('tutoriel individuel et événement de salle unique pour une partie en grou
   enterRoom(s,'p'); assert.ok(s.dialogues.some(([id,,v])=>id==='p' && v?.line?.includes('Study this room')));
   assert.ok(!s.dialogues.some(([id,,v])=>id==='q' && v?.line?.includes('Study this room')));
   enterRoom(s,'q'); assert.ok(s.dialogues.some(([id,,v])=>id==='q' && v?.line?.includes('Study this room')));
-  click(s.ctx,'q',normalButton(s.copies[0][1])); ticks(s.ctx,10);
+  click(s.ctx,'q',normalButton(s.copies[0][1])); ticks(s.ctx,30);
   assert.equal(calls.length,2); assert.equal(calls[1][1],1);
 });
 test('départ de l’hôte en attente : transfert, refus des sélections périmées', () => {
@@ -638,7 +638,7 @@ test('un joueur quitte une partie partagée sans supprimer la salle des autres',
   const s=setup(); createGroup(s); let cleans=0; s.ctx.onRoomEvent=()=>()=>{cleans++;};
   shopAction(s,'p','start'); ticks(s.ctx,25); s.ctx.onPlayerLeave('p');
   assert.equal(s.evalCode('runs.has("q")'),true); assert.equal(cleans,0);
-  click(s.ctx,'q',normalButton(s.copies[0][1])); ticks(s.ctx,10);
+  click(s.ctx,'q',normalButton(s.copies[0][1])); ticks(s.ctx,30);
   assert.equal(s.evalCode('runs.get("q").floor'),2); assert.equal(cleans,1);
   s.ctx.onRespawnRequest('q'); assert.equal(cleans,2); assert.equal(s.evalCode('runs.size'),0);
 });
@@ -777,7 +777,7 @@ test('board fixe : 000 puis 001 après copie, réinitialisée au redémarrage', 
   s.evalCode('NO_EXIT.normalChance = 1');
   click(s.ctx,'p',normalButton(s.copies[0][1]));
   assert.equal(s.boardWrites.length,1); // pas d'avance avant la copie vérifiée
-  ticks(s.ctx,10);
+  ticks(s.ctx,30);
   assert.deepEqual(s.boardWrites.at(-1),[[4097,998,4112],{persisted:{shared:{text:'001',textSize:2}}}]);
   assert.match(s.messages.at(-1)[1],/Floor 1.*explore the room/);
   s.ctx.onPlayerLeave('p'); start(s,'q');
@@ -788,7 +788,7 @@ test('affichage à trois chiffres jusqu’à 999, sans condition de victoire imp
   for (const [floor,text] of [[0,'000'],[1,'001'],[9,'009'],[10,'010'],[99,'099'],[100,'100'],[999,'999'],[1000,'999']])
     assert.equal(s.evalCode(`floorLabel(${floor})`),text);
   start(s); s.evalCode('NO_EXIT.normalChance = 1; runs.get("p").floor = 10');
-  click(s.ctx,'p',normalButton(s.copies[0][1])); ticks(s.ctx,10);
+  click(s.ctx,'p',normalButton(s.copies[0][1])); ticks(s.ctx,30);
   assert.equal(s.boardWrites.at(-1)[1].persisted.shared.text,'010');
 });
 test('board translatée par partie et partagée une seule fois par le groupe', () => {
@@ -797,7 +797,7 @@ test('board translatée par partie et partagée une seule fois par le groupe', (
   assert.deepEqual(s.boardWrites.map(w=>w[0]),[board]);
   start(s,'r'); const other=s.copies[3][1], otherBoard=translated(other,[1,38,16]);
   assert.deepEqual(s.boardWrites.at(-1)[0],otherBoard); assert.notDeepEqual(board,otherBoard);
-  click(s.ctx,'q',normalButton(entrance)); ticks(s.ctx,10);
+  click(s.ctx,'q',normalButton(entrance)); ticks(s.ctx,30);
   assert.equal(s.blockData.get(key(board)).persisted.shared.text,'001');
   assert.equal(s.blockData.get(key(otherBoard)).persisted.shared.text,'000');
   assert.equal(s.boardWrites.length,3);
@@ -805,7 +805,7 @@ test('board translatée par partie et partagée une seule fois par le groupe', (
 test('la mise à jour conserve les autres données de la board et remplace la taille du texte', () => {
   const s=setup(); start(s); const board=s.boardWrites[0][0];
   s.blockData.set(key(board),{custom:'keep',persisted:{other:7,shared:{text:'old',textSize:1,color:'white'}}});
-  click(s.ctx,'p',normalButton(s.copies[0][1])); ticks(s.ctx,10);
+  click(s.ctx,'p',normalButton(s.copies[0][1])); ticks(s.ctx,30);
   assert.deepEqual(s.blockData.get(key(board)),{custom:'keep',persisted:{other:7,shared:{text:'001',textSize:2,color:'white'}}});
 });
 test('mise à jour sans lecture du nom du bloc, y compris Noticeboard et nom inconnu', () => {
@@ -833,9 +833,9 @@ test('lobby de test : bouton normal à l’entrée, anomalie à la sortie et fl�
   assert.deepEqual(s.arrows.get('p').get('no-exit-anomaly').pos,[4035.5,996.5,4114.5]);
   assert.equal(s.arrows.get('p').get('no-exit-anomaly').color,'#F4513B');
   s.evalCode('NO_EXIT.normalChance = 0; Math.random = () => 0');
-  click(s.ctx,'p',[4124,996,4110]); ticks(s.ctx,10);
+  click(s.ctx,'p',[4124,996,4110]); ticks(s.ctx,30);
   assert.equal(s.evalCode('runs.get("p").isAnomaly'),true);
-  click(s.ctx,'p',[4035,996,4114]); ticks(s.ctx,10);
+  click(s.ctx,'p',[4035,996,4114]); ticks(s.ctx,30);
   assert.equal(s.evalCode('runs.get("p").floor'),3);
 });
 
@@ -843,11 +843,11 @@ test('lobby de test : bouton normal à l’entrée, anomalie à la sortie et fl�
 test('la caméra est orientée vers le couloir une fois à chaque arrivée, après la téléportation', () => {
   const s=setup(); start(s); const entrance=s.copies[0][1];
   assert.deepEqual(s.cameraCalls,[['p',[-1,0,0],translated(entrance,[29,35,17])]]);
-  ticks(s.ctx,10); assert.equal(s.cameraCalls.length,1);
+  ticks(s.ctx,30); assert.equal(s.cameraCalls.length,1);
   s.evalCode('NO_EXIT.normalChance = 1');
   click(s.ctx,'p',normalButton(entrance));
   assert.equal(s.cameraCalls.length,1); // pas pendant le chargement
-  ticks(s.ctx,10);
+  ticks(s.ctx,30);
   assert.deepEqual(s.cameraCalls[1],['p',[-1,0,0],translated(entrance,[29,35,17])]);
   ticks(s.ctx,20); assert.equal(s.cameraCalls.length,2);
 });
@@ -855,7 +855,7 @@ test('tous les membres du groupe sont orientés sans affecter les autres parties
   const s=setup(); createGroup(s); shopAction(s,'p','start'); ticks(s.ctx,25);
   assert.deepEqual(s.cameraCalls.map(([id,dir])=>[id,dir]),[['p',[-1,0,0]],['q',[-1,0,0]]]);
   start(s,'r'); assert.deepEqual(s.cameraCalls.at(-1).slice(0,2),['r',[-1,0,0]]);
-  click(s.ctx,'q',normalButton(s.copies[0][1])); ticks(s.ctx,10);
+  click(s.ctx,'q',normalButton(s.copies[0][1])); ticks(s.ctx,30);
   assert.deepEqual(s.cameraCalls.slice(3).map(([id])=>id),['p','q']);
 });
 test('une erreur de caméra ou une copie échouée ne bloque pas les autres joueurs', () => {
@@ -936,9 +936,9 @@ test('narrateur attend la fin des guides, utilise le numéro et ne parle pas aux
   s.evalCode('Math.random=()=>0; runs.get("p").voiceTimer=1'); s.ctx.tick(50);
   assert.equal(s.dialogues.length,0); // jamais avant les deux salles tutoriel
   s.evalCode('NO_EXIT.normalChance=1');
-  click(s.ctx,'p',normalButton(s.copies[0][1])); ticks(s.ctx,10);
+  click(s.ctx,'p',normalButton(s.copies[0][1])); ticks(s.ctx,30);
   enterRoom(s,'p'); enterRoom(s,'q');
-  click(s.ctx,'p',normalButton(s.copies[0][1])); ticks(s.ctx,10);
+  click(s.ctx,'p',normalButton(s.copies[0][1])); ticks(s.ctx,30);
   s.ctx.playerCommand('p','guide'); s.ctx.playerCommand('q','guide');
   const before=s.dialogues.length; s.evalCode('runs.get("p").voiceTimer=1'); s.ctx.tick(50);
   assert.equal(s.dialogues.length,before);
@@ -1103,7 +1103,7 @@ test('records persistants individuels : arrivée confirmée, groupe, erreur et r
   assert.equal(s.dbWrites.length,0);
   assert.deepEqual(JSON.parse(JSON.stringify(s.leaderboardValues.map(x=>[x[0],x[2].bestFloor]))),[['p',5],['q',0]]);
   s.evalCode('NO_EXIT.normalChance=1');
-  click(s.ctx,'q',normalButton(s.copies[0][1])); ticks(s.ctx,15);
+  click(s.ctx,'q',normalButton(s.copies[0][1])); ticks(s.ctx,30);
   assert.equal(db.get('p').get('noExitBestFloor'),5);
   assert.equal(db.get('q').get('noExitBestFloor'),1);
   assert.deepEqual(s.dbWrites,[['q','noExitBestFloor',1]]);
@@ -1138,19 +1138,26 @@ test('fondu progressif : noir avant déplacement et copie, maintenu pendant char
   s.ctx.api.getBlock=(x,y,z)=>blocked && key(origin([x,y,z]))==='32,32,0' ? 'Unloaded' : get(x,y,z);
   s.positions.set('p',normalButton(at)); click(s.ctx,'p',normalButton(at));
   assert.equal(s.clientOptions.get('p').get('cameraTint')[3],0);
-  s.ctx.tick(150); assert.equal(s.clientOptions.get('p').get('cameraTint')[3],0.5);
+  s.ctx.tick(250); assert.equal(s.clientOptions.get('p').get('cameraTint')[3],0.25);
+  s.ctx.tick(250); assert.equal(s.clientOptions.get('p').get('cameraTint')[3],0.5);
   assert.deepEqual(s.positions.get('p'),normalButton(at)); assert.equal(s.copies.length,3);
-  s.ctx.tick(150); assert.equal(s.clientOptions.get('p').get('cameraTint')[3],1);
+  s.ctx.tick(500); assert.equal(s.clientOptions.get('p').get('cameraTint')[3],1);
   assert.deepEqual(s.positions.get('p'),translated(at,[29,35,17]));
   s.ctx.tick(3000); assert.equal(s.clientOptions.get('p').get('cameraTint')[3],1); assert.equal(s.copies.length,3);
-  blocked=false; ticks(s.ctx,20);
-  assert.equal(s.copies.length,4); assert.equal(s.clientOptions.get('p').get('cameraTint'),null);
+  blocked=false;
+  for (let i=0; i<25 && s.evalCode('runs.get("p").state')==='loading'; i++) ticks(s.ctx,1);
+  assert.equal(s.copies.length,4);
+  assert.equal(s.clientOptions.get('p').get('cameraTint')[3],1);
+  s.ctx.tick(250); assert.equal(s.clientOptions.get('p').get('cameraTint')[3],0.75);
+  s.ctx.tick(250); assert.equal(s.clientOptions.get('p').get('cameraTint')[3],0.5);
+  s.ctx.tick(250); assert.equal(s.clientOptions.get('p').get('cameraTint')[3],0.25);
+  s.ctx.tick(250); assert.equal(s.clientOptions.get('p').get('cameraTint'),null);
   const alphas=s.optionCalls.filter(x=>x[1]==='cameraTint' && Array.isArray(x[2])).map(x=>x[2][3]);
   assert.ok(alphas.some(a=>a>0 && a<1)); assert.ok(alphas.includes(1));
 });
 test('teinte annulée en cas de départ, respawn ou échec durant une transition', () => {
   for (const end of ['leave','respawn','failure','close']) {
-    const s=setup(); start(s); click(s.ctx,'p',normalButton(s.copies[0][1])); s.ctx.tick(150);
+    const s=setup(); start(s); click(s.ctx,'p',normalButton(s.copies[0][1])); s.ctx.tick(500);
     assert.equal(s.clientOptions.get('p').get('cameraTint')[3],0.5);
     if (end==='leave') s.ctx.onPlayerLeave('p');
     if (end==='respawn') s.ctx.onRespawnRequest('p');
@@ -1172,11 +1179,11 @@ test('le pseudo est annoncé aux membres de la party uniquement après une adhé
 
 test('fondu synchronisé pour le groupe, et la sortie d’un membre ne laisse pas son écran noir', () => {
   const s=setup(); createGroup(s); shopAction(s,'p','start'); ticks(s.ctx,25);
-  click(s.ctx,'q',normalButton(s.copies[0][1])); s.ctx.tick(150);
+  click(s.ctx,'q',normalButton(s.copies[0][1])); s.ctx.tick(500);
   assert.equal(s.clientOptions.get('p').get('cameraTint')[3],0.5);
   assert.equal(s.clientOptions.get('q').get('cameraTint')[3],0.5);
   s.ctx.onRespawnRequest('q'); assert.equal(s.clientOptions.get('q').get('cameraTint'),null);
-  ticks(s.ctx,20);
+  ticks(s.ctx,45);
   assert.equal(s.clientOptions.get('p').get('cameraTint'),null);
   assert.equal(s.evalCode('runs.get("p").state'),'playing');
   assert.equal(s.evalCode('runs.has("q")'),false);
