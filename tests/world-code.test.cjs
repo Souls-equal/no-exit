@@ -6,7 +6,7 @@ const code = fs.readFileSync(process.env.NO_EXIT_TEST_CODE || 'src/worldCode.js'
 const key = p => p.join(',');
 const origin = p => p.map(n => Math.floor(n / 32) * 32);
 function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWorks = true, lobbyName = "public", db = new Map()} = {}) {
-  const cells = new Map(), copiedChunks = new Map(), positions = new Map(), copies = [], messages = [], styledMessages = [], scales = [], dialogues = [], logs = [], arrows = new Map(), arrowCalls = [], shopItems = new Map(), shopOpens = [], activePlayers = new Set(), blockData = new Map(), boardWrites = [], cameraCalls = [], optionCalls = [], clientOptions = new Map(), entitySettings = [], sounds = [], particles = [], dbWrites = [], leaderboardValues = [];
+  const cells = new Map(), copiedChunks = new Map(), positions = new Map(), copies = [], messages = [], styledMessages = [], scales = [], dialogues = [], logs = [], arrows = new Map(), arrowCalls = [], shopItems = new Map(), shopOpens = [], activePlayers = new Set(), blockData = new Map(), boardWrites = [], cameraCalls = [], optionCalls = [], clientOptions = new Map(), entitySettings = [], sounds = [], doorSounds = [], particles = [], dbWrites = [], leaderboardValues = [];
   const sources = new Set();
   for (let x = -1; x <= 29; x++) sources.add(key([x * 32,32,0]));
   function getBlock(x,y,z) {
@@ -60,6 +60,7 @@ function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWo
     getClientOption(id, option) { return clientOptions.get(id)?.get(option); },
     setOtherEntitySetting(id, target, setting, value) { entitySettings.push([id,target,setting,value]); },
     playSound(id, name, volume, rate) { sounds.push([id,name,volume,rate]); },
+    broadcastSound(name, volume, rate, position) { doorSounds.push([name,volume,rate,JSON.parse(JSON.stringify(position))]); },
     playParticleEffect(opts) { particles.push(JSON.parse(JSON.stringify(opts))); },
     setBlock: (x,y,z,block) => { cells.set(key([x,y,z]), block); blockData.delete(key([x,y,z])); },
     getBlockData: (x,y,z) => blockData.get(key([x,y,z])) || {},
@@ -81,7 +82,7 @@ function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWo
   const join=ctx.onPlayerJoin, leave=ctx.onPlayerLeave;
   ctx.onPlayerJoin=(id,...args)=>{ activePlayers.add(id); return join(id,...args); };
   ctx.onPlayerLeave=(id,...args)=>{ activePlayers.delete(id); return leave(id,...args); };
-  return {ctx, positions, copies, messages, styledMessages, scales, dialogues, logs, arrows, arrowCalls, shopItems, shopOpens, blockData, boardWrites, cameraCalls, optionCalls, clientOptions, entitySettings, sounds, particles, db, dbWrites, leaderboardValues, evalCode: str => vm.runInContext(str, ctx)};
+  return {ctx, positions, copies, messages, styledMessages, scales, dialogues, logs, arrows, arrowCalls, shopItems, shopOpens, blockData, boardWrites, cameraCalls, optionCalls, clientOptions, entitySettings, sounds, doorSounds, particles, db, dbWrites, leaderboardValues, evalCode: str => vm.runInContext(str, ctx)};
 }
 function ticks(ctx, n) { for (let i=0;i<n;i++) ctx.tick(50); }
 function click(ctx,id,pos) { ctx.onPlayerClick(id,false,...pos,'Button',null); }
@@ -765,13 +766,14 @@ test('portes : clic sur les deux moitiés, rotation réversible et données cons
     api.setBlock(x,2,3,base); api.setBlock(x,3,3,top);
     api.setBlockData(x,2,3,{persisted:{label:'bottom'}}); api.setBlockData(x,3,3,{persisted:{label:'top'}});
     s.ctx.onPlayerClick('p',false,x,3,3,top,null);
-    const next=rot%4+1;
-    assert.equal(api.getBlock(x,2,3),`Maple Door|meta|rot${next}|open|right`);
-    assert.equal(api.getBlock(x,3,3),`_Maple Door Top|meta|rot${next}|open|right`);
+    assert.equal(api.getBlock(x,2,3),`Maple Door|meta|rot${rot}|open|right`);
+    assert.equal(api.getBlock(x,3,3),`_Maple Door Top|meta|rot${rot}|open|right`);
+    assert.deepEqual(s.doorSounds.at(-1),["doorOpen-bloxd",1,1,{playerIdOrPos:[x+0.5,3,3.5]}]);
     assert.deepEqual(api.getBlockData(x,2,3),{persisted:{label:'bottom'}});
     assert.deepEqual(api.getBlockData(x,3,3),{persisted:{label:'top'}});
     s.ctx.onPlayerClick('q',true,x,2,3,api.getBlock(x,2,3),null);
     assert.equal(api.getBlock(x,2,3),base); assert.equal(api.getBlock(x,3,3),top);
+    assert.deepEqual(s.doorSounds.at(-1),["doorClose",1,1,{playerIdOrPos:[x+0.5,3,3.5]}]);
   }
 });
 
@@ -779,7 +781,7 @@ test('portes : racine rot1, cas non ciblés et moitié absente sans écraser les
   const s=setup(), a=s.ctx.api;
   a.setBlock(1,2,3,'Maple Door'); a.setBlock(1,3,3,'_Maple Door Top');
   s.ctx.onPlayerClick('p',false,1,2,3,'Maple Door',null);
-  assert.equal(a.getBlock(1,2,3),'Maple Door|meta|rot2|open');
+  assert.equal(a.getBlock(1,2,3),'Maple Door|meta|rot1|open');
   s.ctx.onPlayerClick('p',false,1,2,3,a.getBlock(1,2,3),null);
   assert.equal(a.getBlock(1,2,3),'Maple Door|meta|rot1|closed');
   a.setBlock(4,2,3,'Pine Door'); a.setBlock(4,3,3,'Stone');
@@ -794,6 +796,15 @@ test('portes : racine rot1, cas non ciblés et moitié absente sans écraser les
   s.ctx.onPlayerClick('p',false,1,2,3,a.getBlock(1,2,3),'other');
   s.ctx.onPlayerClick('p',false,undefined,2,3,'Maple Door',null);
   assert.equal(a.getBlock(1,2,3),'Maple Door|meta|rot1|closed');
+  assert.equal(s.doorSounds.length,2); // Pas de son pour les portes incomplètes ou trappes.
+});
+
+test('un son indisponible ne bloque pas la porte', () => {
+  const s=setup(), a=s.ctx.api;
+  a.setBlock(1,2,3,'Maple Door'); a.setBlock(1,3,3,'_Maple Door Top');
+  a.broadcastSound=()=>{ throw Error('sound unavailable'); };
+  assert.doesNotThrow(()=>s.ctx.onPlayerClick('p',false,1,2,3,'Maple Door',null));
+  assert.equal(a.getBlock(1,2,3),'Maple Door|meta|rot1|open');
 });
 
 test('changement de bloc : ouverture et fermeture des trappes refusées sans bloquer pose ni destruction', () => {

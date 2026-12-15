@@ -862,8 +862,8 @@ function toggleDoor(x, y, z) {
   // Ne jamais remplacer un bloc voisin ou une moitié d'un autre type de porte.
   if (!bottom || bottom.top || !top || !top.top || bottom.root !== top.root ||
       bottom.rot !== top.rot || bottom.open !== top.open || bottom.extra.join("|") !== top.extra.join("|")) return false;
-  const rot = bottom.open ? (bottom.rot + 2) % 4 + 1 : bottom.rot % 4 + 1;
-  const suffix = "|meta|rot" + rot + "|" + (bottom.open ? "closed" : "open") +
+  // L’état open applique déjà le quart de tour : garder rot pour éviter 180° au total.
+  const suffix = "|meta|rot" + bottom.rot + "|" + (bottom.open ? "closed" : "open") +
     (bottom.extra.length ? "|" + bottom.extra.join("|") : "");
   // setBlock efface les données associées : les rétablir après chaque remplacement.
   const bottomData = api.getBlockData(x, bottomY, z);
@@ -872,6 +872,8 @@ function toggleDoor(x, y, z) {
   api.setBlock(x, bottomY + 1, z, "_" + top.root + " Top" + suffix);
   if (bottomData && Object.keys(bottomData).length) api.setBlockData(x, bottomY, z, bottomData);
   if (topData && Object.keys(topData).length) api.setBlockData(x, bottomY + 1, z, topData);
+  try { api.broadcastSound(bottom.open ? "doorClose" : "doorOpen-bloxd", 1, 1,
+    { playerIdOrPos: [x + 0.5, bottomY + 1, z + 0.5] }); } catch (_) {}
   return true;
 }
 onPlayerClick = (id, alt, x, y, z, block, target) => {
