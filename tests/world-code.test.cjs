@@ -1033,3 +1033,54 @@ test('un chargement lent suivi d’une longue recherche active ne dépasse pas u
   ticks(s.ctx,100); assert.equal(s.evalCode('runs.size'),0);
   assert.match(s.messages.at(-1)[1],/template is empty/);
 });
+
+test('téléportation ignorée une fois : nouvel essai rapide puis arrêt des vérifications', () => {
+  const s=setup({lobbyName:'no_exit-v1'}); s.ctx.onPlayerJoin('p');
+  const set=s.ctx.api.setPosition, attempts=[];
+  s.ctx.api.setPosition=(id,pos)=>{
+    if (id==='p' && pos[1]>900) { attempts.push(Array.from(pos)); if (attempts.length===1) return; }
+    set(id,pos);
+  };
+  solo(s.ctx,'p'); ticks(s.ctx,30);
+  assert.equal(attempts.length,2);
+  assert.deepEqual(s.positions.get('p'),[4125,995,4113]);
+  assert.equal(s.evalCode('runs.get("p").arrivals.size'),0);
+  const room=s.copies[1][1]; s.positions.set('p',[room[0]+16,room[1]+4,room[2]+16]);
+  ticks(s.ctx,30); assert.equal(attempts.length,2);
+  assert.deepEqual(s.positions.get('p'),[room[0]+16,room[1]+4,room[2]+16]);
+});
+test('téléportation impossible : retour rapide au spawn, nettoyage individuel et musique de réception', () => {
+  const s=setup({lobbyName:'no_exit-v1'}); createGroup(s);
+  const set=s.ctx.api.setPosition, attempts=[];
+  s.ctx.api.setPosition=(id,pos)=>{
+    if (id==='q' && pos[1]>900) { attempts.push(Array.from(pos)); return; }
+    set(id,pos);
+  };
+  shopAction(s,'p','start'); ticks(s.ctx,45);
+  assert.equal(attempts.length,2); assert.deepEqual(s.positions.get('q'),[16,3,3]);
+  assert.equal(s.evalCode('runs.has("q")'),false); assert.equal(s.evalCode('runs.get("p").state'),'playing');
+  assert.equal(s.evalCode('runs.get("p").members.size'),1);
+  assert.equal(s.clientOptions.get('q').get('music'),'Slow-Motion-Bensound');
+  assert.equal(s.arrows.get('q').size,0);
+  assert.match(s.messages.filter(([id])=>id==='q').at(-1)[1],/Could not reach the floor.*lobby/);
+  assert.match(s.logs.join(' '),/arrival failed for q/);
+  const count=attempts.length; ticks(s.ctx,30); assert.equal(attempts.length,count);
+});
+test('la présence dans les trois chunks valide l’arrivée sans bloquer les déplacements', () => {
+  const s=setup(); start(s); const at=s.copies[0][1], exit=s.copies[2][1];
+  s.evalCode('runs.get("p").arrivals.set("p", {attempts:1, elapsed:390})');
+  s.positions.set('p',[exit[0]+16,exit[1]+4,exit[2]+16]);
+  s.ctx.tick(50); assert.equal(s.evalCode('runs.get("p").arrivals.size'),0);
+  assert.deepEqual(s.positions.get('p'),[exit[0]+16,exit[1]+4,exit[2]+16]);
+  s.positions.set('p',[at[0]+3,at[1]+4,at[2]+3]); ticks(s.ctx,30);
+  assert.deepEqual(s.positions.get('p'),[at[0]+3,at[1]+4,at[2]+3]);
+});
+test('les vérifications d’arrivée sont annulées au départ ou lors du passage à l’étage suivant', () => {
+  const s=setup(); start(s); const run='runs.get("p")';
+  s.evalCode(`${run}.arrivals.set("p", {attempts:1, elapsed:390})`);
+  click(s.ctx,'p',normalButton(s.copies[0][1]));
+  assert.equal(s.evalCode(`${run}.arrivals.size`),0);
+  ticks(s.ctx,10); s.evalCode(`${run}.arrivals.set("p", {attempts:1, elapsed:390})`);
+  s.ctx.onPlayerLeave('p'); ticks(s.ctx,30);
+  assert.equal(s.evalCode('runs.has("p")'),false);
+});
