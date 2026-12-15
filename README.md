@@ -89,7 +89,7 @@ Les modèles sont renseignés en **coordonnées de chunks**, comme ci-dessus. La
 
 ## Boucle actuelle
 
-- Les interactions alternatives avec les lits et les trappes sont bloquées dans tout le lobby, sans bloquer la Bedrock ni les autres blocs. La documentation Bloxd signale que certains comportements prédits par le client peuvent nécessiter un essai en jeu.
+- Les interactions alternatives avec les lits sont bloquées ; l’ouverture et la fermeture des trappes sont refusées via `onPlayerChangeBlock`, sans bloquer leur pose ou leur destruction, ni la Bedrock ou les autres blocs. La documentation Bloxd signale que certains comportements prédits par le client peuvent nécessiter un essai en jeu.
 - Le PvP est désactivé dans tout le lobby : les dégâts causés par un joueur à un autre sont bloqués. Cela ne désactive pas les autres sources de dégâts.
 - Deux indicateurs de direction personnels pointent vers le centre des boutons : rouge `#F4513B` pour signaler une anomalie et vert `#93EA61` pour indiquer qu’il n’y en a pas. Ils disparaissent à la fin de la partie. Bloxd les affiche comme des chevrons en bord d’écran ou des points quand la cible est visible.
 - La première salle est toujours normale. Une réponse valide prépare l'étage suivant et ramène le joueur dans le premier ascenseur ; seule la salle centrale est remplacée.
