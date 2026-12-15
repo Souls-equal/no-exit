@@ -552,6 +552,8 @@ onPlayerClick = (id, alt, x, y, z, block, target) => {
   run.floor++;
   try { advance(id, run); } catch (e) { fail(id, e.message || "An error occurred while preparing the room."); }
 };
+// Désactiver les dégâts entre joueurs, y compris hors d’une partie.
+onPlayerDamagingOtherPlayer = () => "preventDamage";
 onPlayerDamagingMob = (id, mobId) => { if (mobId === receptionistId) return "preventDamage"; };
 onWorldAttemptDespawnMob = (mobId) => { if (mobId === receptionistId) return "preventDespawn"; };
 onMobDespawned = (mobId) => { if (mobId === receptionistId) receptionistId = null; };
