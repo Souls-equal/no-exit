@@ -289,7 +289,7 @@ function advance(id, run) {
   run.roomId = room.id;
   run.isAnomaly = room.id !== "default";
   queueCopy(run, room.source, run.targets[1]);
-  msg(id, [part("The elevator", "accent"), part(" is going up…", "muted")]);
+  msg(id, [part("Correct answer.\n", "accent"), part("The elevator", "accent"), part(" is going up…", "muted")]);
 }
 // Le dialogue suit l'entrée réelle dans le chunk de la salle, pas le spawn
 // dans l'ascenseur. Deux déclenchements au maximum, réinitialisés à chaque run.
@@ -342,7 +342,7 @@ function spawnReceptionist() {
   if (receptionistId != null) return;
   try {
     const [x, y, z] = NO_EXIT.receptionist;
-    receptionistId = api.attemptSpawnMob("NPC", x, y, z, { name: "NO EXIT | Reception", variation: "default" });
+    receptionistId = api.attemptSpawnMob("NPC", x, y, z, { name: "Reception", variation: "default" });
     if (receptionistId != null) tuneNpc = true;
   } catch (_) { receptionistId = null; }
 }
@@ -372,7 +372,6 @@ onPlayerClick = (id, alt, x, y, z, block, target) => {
     fail(id, "Wrong answer. Game over.");
     return;
   }
-  msg(id, [part("Correct answer.", "accent")]);
   run.floor++;
   try { advance(id, run); } catch (e) { fail(id, e.message || "An error occurred while preparing the room."); }
 };
