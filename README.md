@@ -7,7 +7,7 @@ Base de World Code pour un hôtel à anomalies, inspirée du principe de copie d
 1. Dans un **monde de test**, copie [`world-code/worldCode.js`](world-code/worldCode.js), la version compressée prête à l’emploi, dans le World Code Bloxd (`F8`), puis sauvegarde.
 2. À la connexion, le joueur arrive en `[16, 3, 3]`. Approche-toi à 4 blocs ou moins du NPC « Reception » à `[19.5, 3, 21.5]` pour ouvrir le shop automatiquement.
 3. Dans le menu, choisis **Play solo**, ou crée un salon avec **Create a party**. Les autres joueurs du même lobby choisissent **Join a party** et le numéro du salon ; l’hôte lance la partie avec **Start party**.
-4. Explorez la première salle, puis cliquez sur le bouton « anomalie » dans l'ascenseur d'entrée ou sur « aucune anomalie » dans l'ascenseur de sortie.
+4. Explorez la première salle, puis cliquez sur le bouton « anomalie » dans l'ascenseur de sortie ou sur « aucune anomalie » dans l'ascenseur d'entrée.
 
 Les coordonnées et le comportement des boutons doivent encore être **validés en jeu**. Le code interprète chaque bouton comme un bloc cliquable aux coordonnées fournies ; aucun bloc ni aucun bâtiment n'est créé par le code. Si le NPC n'apparaît pas, vérifie les protections et la limite de mobs. Quitter ou demander un respawn retire le joueur de la partie ; elle continue pour les autres membres et se termine quand le dernier part. Les parties ne survivent pas à un redémarrage du World Code. Le shop et le multijoueur restent à valider dans Bloxd.
 
@@ -71,8 +71,8 @@ Les coordonnées de chunks ci-dessous sont celles des modèles originaux ; un ch
 | Salles alternatives | chunks `[2, 1, 0]` à `[29, 1, 0]` inclus |
 | Apparition dans l'ascenseur | bloc `[29, 35, 17]` |
 | Board du numéro d’étage | bloc `[1, 38, 16]` |
-| Bouton « anomalie » | bloc `[28, 36, 14]` |
-| Bouton « aucune anomalie » | bloc `[-29, 36, 18]` |
+| Bouton « anomalie » (sortie) | bloc `[-29, 36, 18]` |
+| Bouton « aucune anomalie » (entrée) | bloc `[28, 36, 14]` |
 
 Dans chaque partie, en partant du chunk d'entrée et en avançant vers les X négatifs :
 

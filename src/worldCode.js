@@ -15,8 +15,8 @@ const NO_EXIT = {
   },
   // Coordonnées de blocs dans les constructions originales.
   elevatorSpawn: [29, 35, 17],
-  anomalyButton: [28, 36, 14],
-  normalButton: [-29, 36, 18],
+  anomalyButton: [-29, 36, 18],
+  normalButton: [28, 36, 14],
   // Board dans le modèle du couloir d'entrée, translatée avec ce chunk.
   floorBoard: [1, 38, 16],
   normalChance: 0.42,
@@ -74,12 +74,12 @@ const GUIDE_VOICE = {
 // Chaque partie commence par une salle de référence, puis une salle à comparer.
 const FIRST_ROOM_GUIDE = [
   "Study this room carefully. It is normal. Remember every detail.",
-  "When nothing is unusual, use the button in the exit elevator to continue.",
+  "When nothing is unusual, use the button in the entrance elevator to continue.",
 ];
 const SECOND_ROOM_GUIDE = [
   "Look closely. Has anything changed? Does something seem strange?",
-  "See an anomaly? Return to the entrance elevator and click its button.",
-  "Nothing unusual? Go to the exit elevator and click its button.",
+  "See an anomaly? Go to the exit elevator and click its button.",
+  "Nothing unusual? Return to the entrance elevator and click its button.",
   "A correct choice takes you up. A mistake sends you back to the lobby.",
 ];
 const GUIDE_LINES = [...FIRST_ROOM_GUIDE, ...SECOND_ROOM_GUIDE];
@@ -159,8 +159,8 @@ function configError() {
     return "Each template must be in a different chunk.";
   if (!vector(NO_EXIT.elevatorSpawn) || !same(chunkOrigin(NO_EXIT.elevatorSpawn), t.entrance))
     return "The spawn point must be in the entrance chunk.";
-  if (!blockVector(NO_EXIT.anomalyButton) || !same(chunkOrigin(NO_EXIT.anomalyButton), t.entrance) ||
-      !blockVector(NO_EXIT.normalButton) || !same(chunkOrigin(NO_EXIT.normalButton), t.exit))
+  if (!blockVector(NO_EXIT.anomalyButton) || !same(chunkOrigin(NO_EXIT.anomalyButton), t.exit) ||
+      !blockVector(NO_EXIT.normalButton) || !same(chunkOrigin(NO_EXIT.normalButton), t.entrance))
     return "The buttons must be in their respective chunks.";
   if (!blockVector(NO_EXIT.floorBoard) || !same(chunkOrigin(NO_EXIT.floorBoard), t.entrance))
     return "The floor board must be in the entrance chunk.";
@@ -229,7 +229,7 @@ function cleanupRoom(run) {
   catch (e) { try { api.log("NO EXIT | room cleanup : " + String(e)); } catch (_) {} }
 }
 function showButtonArrows(id, run) {
-  const buttons = [translateEntrance(run, NO_EXIT.anomalyButton), translateExit(run, NO_EXIT.normalButton)];
+  const buttons = [translateExit(run, NO_EXIT.anomalyButton), translateEntrance(run, NO_EXIT.normalButton)];
   BUTTON_ARROWS.forEach((arrow, i) => {
     // Chaque indicateur vise le centre du bloc du bouton translaté.
     try { api.setDirectionArrow(id, arrow.id, buttons[i].map(n => n + 0.5), null, false, { color: arrow.color }); } catch (_) {}
@@ -563,8 +563,8 @@ onPlayerClick = (id, alt, x, y, z, block, target) => {
   const run = runs.get(id);
   if (!run || run.state !== "playing" || target != null || !blockVector([x, y, z])) return;
   const clicked = [x, y, z];
-  const anomaly = same(clicked, translateEntrance(run, NO_EXIT.anomalyButton));
-  const normal = same(clicked, translateExit(run, NO_EXIT.normalButton));
+  const anomaly = same(clicked, translateExit(run, NO_EXIT.anomalyButton));
+  const normal = same(clicked, translateEntrance(run, NO_EXIT.normalButton));
   if (!anomaly && !normal) return;
   if (anomaly !== run.isAnomaly) {
     fail(id, "Wrong answer. Game over.");
