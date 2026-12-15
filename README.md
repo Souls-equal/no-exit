@@ -4,7 +4,7 @@ Base de World Code pour un hôtel à anomalies, inspirée du principe de copie d
 
 ## Installer et tester
 
-1. Dans un **monde de test**, copie [`world-code/worldCode.js`](world-code/worldCode.js) dans le World Code Bloxd (`F8`), puis sauvegarde.
+1. Dans un **monde de test**, copie [`world-code/worldCode.js`](world-code/worldCode.js), la version compressée prête à l’emploi, dans le World Code Bloxd (`F8`), puis sauvegarde.
 2. À la connexion, le joueur arrive en `[16, 3, 3]`. Clique sur le NPC « NO EXIT | Reception » à `[19.5, 3, 21.5]`, créé par le code.
 3. Explore la première salle, puis clique sur le bouton « anomalie » dans l'ascenseur d'entrée ou sur le bouton « aucune anomalie » dans l'ascenseur de sortie.
 
@@ -12,13 +12,30 @@ Les coordonnées et le comportement des boutons doivent encore être **validés 
 
 **Attention :** chaque partie écrase trois chunks entiers à des positions aléatoires dans la zone X/Z `[-100000, 100000]`, Y `[1000, 10000]`. Les chunks des modèles et ceux des autres parties actives sont évités, mais les constructions existantes et les anciennes parties **ne sont pas détectées**. Assure-toi que cette zone peut être écrasée. Les copies ne sont pas effacées à la fin.
 
+## Modifier et générer le World Code
+
+Le fichier lisible à modifier est [`src/worldCode.js`](src/worldCode.js). Ne modifie pas directement `world-code/worldCode.js` : il est généré et sera écrasé à la prochaine compilation.
+
+```sh
+npm ci             # une fois après le clonage
+npm run build      # régénère world-code/worldCode.js
+npm run check      # vérifie la génération et les tests
+```
+
+Après chaque modification de `onRoomEvent`, des modèles ou des messages dans `src/worldCode.js`, relance `npm run build`, puis copie à nouveau le fichier compressé dans Bloxd. Les noms des callbacks et de `onRoomEvent` sont conservés. La génération est vérifiée automatiquement, et les mêmes tests s'exécutent sur la source et sur le fichier compressé.
+
 ## Guide de bienvenue
 
 Les messages et dialogues affichés aux joueurs sont en anglais.
 
-À chaque connexion, « The Voice » explique les règles en six répliques, sans bloquer le jeu. Le panneau disparaît à la fin ; une défaite ou un respawn l'arrête aussi. Le joueur peut utiliser `/guide` pour le réécouter ou `/guide stop` pour le fermer. Comme les autres commandes World Code, celles-ci ne sont pas reçues en mode admin.
+À chaque nouvelle partie, « The Voice » présente les règles **en deux temps**, sans bloquer le jeu :
 
-La voix utilise l'option native `dialogue` de Bloxd : un synthétiseur **grave et lent** produit des sons par syllabe pendant que les mots s'affichent. Ce n'est pas une narration humaine enregistrée. Le texte, le rythme (`GUIDE_LINE_MS`) et les paramètres de la voix (`GUIDE_VOICE`) sont modifiables en haut du World Code. L'audibilité, la lisibilité et le rythme restent à vérifier dans Bloxd.
+1. Quand le joueur entre dans la première salle, toujours normale, il est invité à en mémoriser les détails.
+2. Quand il entre dans la salle suivante, il est invité à chercher ce qui a changé ou paraît étrange, puis à choisir le bon bouton.
+
+Le guide ne se lance ni à la connexion ni dans l'ascenseur : il attend que le joueur entre dans le chunk de la salle. Chaque étape ne se déclenche qu'une fois par partie, même si le joueur revient dans la même salle ; une nouvelle partie les réactive. Une étape encore affichée est interrompue lors du passage à l'étage suivant, en cas de défaite ou de respawn. Le joueur peut utiliser `/guide` pour relire toutes les consignes à tout moment ou `/guide stop` pour fermer le panneau. Comme les autres commandes World Code, celles-ci ne sont pas reçues en mode admin.
+
+La voix utilise l'option native `dialogue` de Bloxd : un synthétiseur **grave et lent** produit des sons par syllabe pendant que les mots s'affichent. Ce n'est pas une narration humaine enregistrée. Le texte, le rythme (`GUIDE_LINE_MS`) et les paramètres de la voix (`GUIDE_VOICE`) sont modifiables dans `src/worldCode.js` ; relance ensuite `npm run build`. L'audibilité, la lisibilité et le rythme restent à vérifier dans Bloxd.
 
 ## Coordonnées configurées
 
@@ -58,7 +75,7 @@ Les modèles sont renseignés en **coordonnées de chunks**, comme ci-dessus. La
 
 ## Programmer ses anomalies : `onRoomEvent`
 
-Modifie la fonction `onRoomEvent` tout en haut de [`world-code/worldCode.js`](world-code/worldCode.js). Elle est appelée **une fois pour chaque salle prête**, après la copie vérifiée, juste avant que la salle soit jouable, y compris pour la première salle. Au changement d’étage, le joueur attend déjà dans l’ascenseur d’entrée pendant la copie. Elle n'est pas appelée si la copie échoue ou si le joueur quitte avant la fin du chargement.
+Modifie la fonction `onRoomEvent` tout en haut de [`src/worldCode.js`](src/worldCode.js), puis lance `npm run build`. Elle est appelée **une fois pour chaque salle prête**, après la copie vérifiée, juste avant que la salle soit jouable, y compris pour la première salle. Au changement d’étage, le joueur attend déjà dans l’ascenseur d’entrée pendant la copie. Elle n'est pas appelée si la copie échoue ou si le joueur quitte avant la fin du chargement.
 
 ```js
 function onRoomEvent(roomId, roomNum, x, y, z, playerId) {
@@ -105,4 +122,4 @@ Pour ajouter un modèle plus tard, ajoute dans `NO_EXIT.templates.anomalies` une
 
 ## Vérifications locales
 
-Node.js suffit : `npm run check` vérifie la syntaxe et exécute les tests avec une API Bloxd simulée. Ces tests ne remplacent pas un essai en jeu.
+Avec Node.js et les dépendances installées via `npm ci`, `npm run check` vérifie que le fichier compressé est à jour, contrôle la syntaxe et exécute les tests sur les deux versions avec une API Bloxd simulée. Ces tests ne remplacent pas un essai en jeu.

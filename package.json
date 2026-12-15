@@ -3,7 +3,11 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "check": "node --check world-code/worldCode.js && node --test",
-    "test": "node --test"
+    "build": "node tools/build-world-code.cjs",
+    "check": "node tools/build-world-code.cjs --check && node --check src/worldCode.js && node --check world-code/worldCode.js && npm test",
+    "test": "node --test tests/world-code.test.cjs && node tools/run-generated-tests.cjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12"
   }
 }
