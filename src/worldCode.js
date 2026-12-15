@@ -392,6 +392,8 @@ function gameTick(ms) {
           run.state = "playing";
           for (const member of run.members) {
             api.setPosition(member, translateEntrance(run, NO_EXIT.elevatorSpawn));
+            // Une seule fois à l'arrivée, sans verrouiller la caméra ensuite.
+            try { api.setCameraDirection(member, [-1, 0, 0]); } catch (_) {}
             showButtonArrows(member, run);
             msg(member, [part("Floor " + roomNumber(run), "accent"), part(" — explore the room.")]);
           }

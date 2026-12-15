@@ -6,7 +6,7 @@ const code = fs.readFileSync(process.env.NO_EXIT_TEST_CODE || 'src/worldCode.js'
 const key = p => p.join(',');
 const origin = p => p.map(n => Math.floor(n / 32) * 32);
 function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWorks = true, lobbyName = "public"} = {}) {
-  const cells = new Map(), copiedChunks = new Map(), positions = new Map(), copies = [], messages = [], styledMessages = [], scales = [], dialogues = [], logs = [], arrows = new Map(), arrowCalls = [], shopItems = new Map(), shopOpens = [], activePlayers = new Set(), blockData = new Map(), boardWrites = [];
+  const cells = new Map(), copiedChunks = new Map(), positions = new Map(), copies = [], messages = [], styledMessages = [], scales = [], dialogues = [], logs = [], arrows = new Map(), arrowCalls = [], shopItems = new Map(), shopOpens = [], activePlayers = new Set(), blockData = new Map(), boardWrites = [], cameraCalls = [];
   const sources = new Set();
   for (let x = -1; x <= 29; x++) sources.add(key([x * 32,32,0]));
   function getBlock(x,y,z) {
@@ -45,6 +45,7 @@ function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWo
     log: value => logs.push(value),
     setPosition: (id, pos) => positions.set(id, Array.from(pos)),
     getPosition: id => positions.get(id),
+    setCameraDirection: (id, direction) => cameraCalls.push([id, Array.from(direction), positions.get(id)]),
     attemptSpawnMob: (type,x,y,z) => { positions.set('npc',[x,y,z]); return 'npc'; }, setMobSetting() {}, despawnMob() {}, getBlock,
     setClientOption(id, option, value) { if (!dialogueWorks) throw Error("dialogue indisponible"); dialogues.push([id, option, value]); },
     setBlock: (x,y,z,block) => { cells.set(key([x,y,z]), block); blockData.delete(key([x,y,z])); },
@@ -67,7 +68,7 @@ function setup({copyWorks = true, loaded = true, sourceEmpty = false, dialogueWo
   const join=ctx.onPlayerJoin, leave=ctx.onPlayerLeave;
   ctx.onPlayerJoin=(id,...args)=>{ activePlayers.add(id); return join(id,...args); };
   ctx.onPlayerLeave=(id,...args)=>{ activePlayers.delete(id); return leave(id,...args); };
-  return {ctx, positions, copies, messages, styledMessages, scales, dialogues, logs, arrows, arrowCalls, shopItems, shopOpens, blockData, boardWrites, evalCode: str => vm.runInContext(str, ctx)};
+  return {ctx, positions, copies, messages, styledMessages, scales, dialogues, logs, arrows, arrowCalls, shopItems, shopOpens, blockData, boardWrites, cameraCalls, evalCode: str => vm.runInContext(str, ctx)};
 }
 function ticks(ctx, n) { for (let i=0;i<n;i++) ctx.tick(50); }
 function click(ctx,id,pos) { ctx.onPlayerClick(id,false,...pos,'Button',null); }
@@ -822,4 +823,35 @@ test('lobby de test : bouton normal à l’entrée, anomalie à la sortie et fl�
   assert.equal(s.evalCode('runs.get("p").isAnomaly'),true);
   click(s.ctx,'p',[4035,996,4114]); ticks(s.ctx,10);
   assert.equal(s.evalCode('runs.get("p").floor'),3);
+});
+
+
+test('la caméra est orientée vers le couloir une fois à chaque arrivée, après la téléportation', () => {
+  const s=setup(); start(s); const entrance=s.copies[0][1];
+  assert.deepEqual(s.cameraCalls,[['p',[-1,0,0],translated(entrance,[29,35,17])]]);
+  ticks(s.ctx,10); assert.equal(s.cameraCalls.length,1);
+  s.evalCode('NO_EXIT.normalChance = 1');
+  click(s.ctx,'p',normalButton(entrance));
+  assert.equal(s.cameraCalls.length,1); // pas pendant le chargement
+  ticks(s.ctx,10);
+  assert.deepEqual(s.cameraCalls[1],['p',[-1,0,0],translated(entrance,[29,35,17])]);
+  ticks(s.ctx,20); assert.equal(s.cameraCalls.length,2);
+});
+test('tous les membres du groupe sont orientés sans affecter les autres parties', () => {
+  const s=setup(); createGroup(s); shopAction(s,'p','start'); ticks(s.ctx,25);
+  assert.deepEqual(s.cameraCalls.map(([id,dir])=>[id,dir]),[['p',[-1,0,0]],['q',[-1,0,0]]]);
+  start(s,'r'); assert.deepEqual(s.cameraCalls.at(-1).slice(0,2),['r',[-1,0,0]]);
+  click(s.ctx,'q',normalButton(s.copies[0][1])); ticks(s.ctx,10);
+  assert.deepEqual(s.cameraCalls.slice(3).map(([id])=>id),['p','q']);
+});
+test('une erreur de caméra ou une copie échouée ne bloque pas les autres joueurs', () => {
+  const s=setup(); createGroup(s);
+  const original=s.ctx.api.setCameraDirection;
+  s.ctx.api.setCameraDirection=(id,dir) => { if (id==='p') throw Error('camera indisponible'); original(id,dir); };
+  shopAction(s,'p','start'); ticks(s.ctx,25);
+  assert.equal(s.evalCode('runs.get("p").state'),'playing');
+  assert.equal(s.evalCode('runs.get("q").state'),'playing');
+  assert.deepEqual(s.cameraCalls.map(c=>c[0]),['q']);
+  const bad=setup({copyWorks:false}); start(bad);
+  assert.equal(bad.cameraCalls.length,0);
 });
