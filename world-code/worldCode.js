@@ -10,7 +10,8 @@ const NO_EXIT = {
     entrance: chunkToBlock([0, 1, 0]),
     room: chunkToBlock([1, 1, 0]),
     exit: chunkToBlock([-1, 1, 0]),
-    anomalies: Array.from({ length: 28 }, (_, i) => chunkToBlock([i + 2, 1, 0])),
+    // Un identifiant stable par modèle, indépendant de son ordre dans la liste.
+    anomalies: Array.from({ length: 28 }, (_, i) => ({ id: i + 2, source: chunkToBlock([i + 2, 1, 0]) })),
   },
   // Coordonnées de blocs dans les constructions originales.
   elevatorSpawn: [29, 35, 17],
@@ -18,6 +19,22 @@ const NO_EXIT = {
   normalButton: [-29, 36, 18],
   normalChance: 0.34,
 };
+
+// ==================== TES ÉVÉNEMENTS DE SALLE ====================
+// Appelé une fois après la copie vérifiée de chaque salle, avant son ouverture.
+// roomId : "default" ou identifiant numérique de l'anomalie (2 à 29).
+// roomNum : 0 pour la première salle normale, puis 1, 2, 3...
+// x, y, z : centre du chunk de salle copié, à 4 blocs au-dessus de sa base.
+// playerId : joueur auquel appartient cette partie (facultatif dans ton code).
+// Pour nettoyer l'anomalie, retourne une fonction appelée en quittant la salle.
+function onRoomEvent(roomId, roomNum, x, y, z, playerId) {
+  // Ajoute ici tes propres anomalies, par exemple :
+  // if (roomId === 2) {
+  //   const mobId = api.attemptSpawnMob("NPC", x, y, z, { name: "Anomalie" });
+  //   return () => { if (mobId != null) api.despawnMob(mobId); };
+  // }
+}
+// =================================================================
 
 const CHUNK = CHUNK_SIZE;
 const MIN = [-100000, 1000, -100000];
@@ -27,6 +44,23 @@ const SCAN_PER_TICK = 64;
 const WARM_TICKS = 2;
 const COPY_RETRIES = 3;
 const COLORS = { white: "#f4f5f7", muted: "#b8c0cc", dark: "#303c4d" };
+// La synthèse native de Bloxd produit des sons par syllabe, pas une voix humaine.
+const GUIDE_VOICE = {
+  waveform: "triangle", pitchHz: 85, glideSemitones: -1.2,
+  durationMs: 110, attackMs: 8, releaseMs: 25, lowpassHz: 650, volume: 0.8,
+  intonation: { variationSemitones: 0.8, declineSemitones: 3, questionRiseSemitones: 1.5, exclaimLiftSemitones: 1 },
+  syllableMs: 110,
+};
+const GUIDE_LINES = [
+  "Bienvenue dans NO EXIT. Cliquez sur la réception pour entrer.",
+  "Observez la première salle. Elle est normale. Retenez chaque détail.",
+  "Aux étages suivants, cherchez ce qui a changé. Parfois, presque rien.",
+  "Une anomalie ? Revenez à l'ascenseur d'entrée et cliquez sur son bouton.",
+  "Tout semble normal ? Allez à l'ascenseur de sortie et cliquez sur son bouton.",
+  "Un bon choix vous fait monter. Une erreur vous renvoie à l'accueil.",
+];
+const GUIDE_LINE_MS = 8500;
+const guides = new Map();
 const runs = new Map();
 let receptionistId = null;
 let npcTicks = 0;
@@ -35,6 +69,39 @@ let tuneNpc = false;
 function msg(id, text) {
   api.sendMessage(id, [{ str: "NO EXIT  ", style: { color: COLORS.muted, fontWeight: "bold" } },
     { str: text, style: { color: COLORS.white } }]);
+}
+function stopGuide(id, clearPanel = true) {
+  const active = guides.delete(id);
+  if (active && clearPanel) {
+    try { api.setClientOption(id, "dialogue", null); } catch (_) {}
+  }
+}
+function showGuideLine(id, index) {
+  api.setClientOption(id, "dialogue", {
+    line: GUIDE_LINES[index], speakerName: "La voix", voice: GUIDE_VOICE,
+  });
+}
+function startGuide(id) {
+  stopGuide(id);
+  try {
+    // Réinitialiser même après une séquence terminée permet de rejouer la même ligne.
+    api.setClientOption(id, "dialogue", null);
+    showGuideLine(id, 0);
+    guides.set(id, { index: 0, elapsed: 0 });
+  } catch (_) {
+    guides.delete(id); // Le dialogue ne doit jamais bloquer la partie.
+  }
+}
+function tickGuides(ms) {
+  const elapsed = Number.isFinite(ms) && ms > 0 ? ms : 50;
+  for (const [id, guide] of guides) {
+    guide.elapsed += elapsed;
+    if (guide.elapsed < GUIDE_LINE_MS) continue;
+    guide.elapsed = 0;
+    guide.index++;
+    if (guide.index >= GUIDE_LINES.length) { stopGuide(id); continue; }
+    try { showGuideLine(id, guide.index); } catch (_) { stopGuide(id); }
+  }
 }
 function vector(v) { return Array.isArray(v) && v.length === 3 && v.every(Number.isFinite); }
 function blockVector(v) { return vector(v) && v.every(Number.isInteger); }
@@ -46,9 +113,11 @@ function chunkOrigin(pos) { return pos.map(n => Math.floor(n / CHUNK) * CHUNK); 
 function same(a, b) { return a.every((n, i) => n === b[i]); }
 function configError() {
   const t = NO_EXIT.templates;
-  if (![t.entrance, t.room, t.exit].every(aligned) || !Array.isArray(t.anomalies) || !t.anomalies.every(aligned))
+  if (![t.entrance, t.room, t.exit].every(aligned) || !Array.isArray(t.anomalies) || !t.anomalies.every(a => a && Number.isSafeInteger(a.id) && a.id >= 0 && aligned(a.source)))
     return "Les coordonnées des modèles ne sont pas encore configurées.";
-  const all = [t.entrance, t.room, t.exit, ...t.anomalies];
+  if (new Set(t.anomalies.map(a => a.id)).size !== t.anomalies.length)
+    return "Chaque anomalie doit avoir un identifiant numérique unique.";
+  const all = [t.entrance, t.room, t.exit, ...t.anomalies.map(a => a.source)];
   if (new Set(all.map(p => p.join(","))).size !== all.length)
     return "Chaque modèle doit être dans un chunk différent.";
   if (!vector(NO_EXIT.elevatorSpawn) || !same(chunkOrigin(NO_EXIT.elevatorSpawn), t.entrance))
@@ -68,7 +137,7 @@ function chooseOrigin() {
   const low = MIN.map((n, i) => Math.ceil((n - minOffset[i]) / CHUNK));
   const high = MAX.map((n, i) => Math.floor((n - maxOffset[i] - 31) / CHUNK));
   if (low.some((n, i) => n > high[i])) return null;
-  const sources = [t.entrance, t.room, t.exit, ...t.anomalies];
+  const sources = [t.entrance, t.room, t.exit, ...t.anomalies.map(a => a.source)];
   for (let tries = 0; tries < 100; tries++) {
     const origin = low.map((n, i) => (n + Math.floor(Math.random() * (high[i] - n + 1))) * CHUNK);
     const targets = offsets.map(p => plus(origin, p));
@@ -82,8 +151,22 @@ function read(p) { return api.getBlock(p[0], p[1], p[2]); }
 function queueCopy(run, source, destination) {
   run.queue.push({ source, destination, age: 0, phase: "load", retries: 0, scanIndex: 0, probe: null });
 }
-function fail(id, reason) {
+function cleanupRoom(run) {
+  if (!run || typeof run.roomCleanup !== "function") return;
+  // Retirer avant l'appel évite un double nettoyage en cas de réentrance.
+  const cleanup = run.roomCleanup;
+  run.roomCleanup = null;
+  try { cleanup(); }
+  catch (e) { try { api.log("NO EXIT | nettoyage de salle : " + String(e)); } catch (_) {} }
+}
+function endRun(id) {
+  const run = runs.get(id);
   runs.delete(id);
+  cleanupRoom(run);
+}
+function fail(id, reason) {
+  stopGuide(id);
+  endRun(id);
   api.setPosition(id, NO_EXIT.lobby);
   msg(id, reason + " Retour à l'accueil.");
 }
@@ -93,7 +176,7 @@ function begin(id) {
   if (error) { msg(id, error); return; }
   const site = chooseOrigin();
   if (!site) { msg(id, "Impossible de réserver une zone de jeu."); return; }
-  const run = { ...site, queue: [], floor: 1, state: "loading", isAnomaly: false };
+  const run = { ...site, queue: [], floor: 1, state: "loading", isAnomaly: false, roomId: "default", roomCleanup: null };
   const t = NO_EXIT.templates;
   queueCopy(run, t.entrance, translate(run, t.entrance));
   queueCopy(run, t.room, translate(run, t.room));
@@ -103,7 +186,7 @@ function begin(id) {
 }
 function selectRoom() {
   const t = NO_EXIT.templates;
-  if (!t.anomalies.length || Math.random() < NO_EXIT.normalChance) return t.room;
+  if (!t.anomalies.length || Math.random() < NO_EXIT.normalChance) return { id: "default", source: t.room };
   return t.anomalies[Math.floor(Math.random() * t.anomalies.length)];
 }
 // Recherche d'un bloc témoin dans le modèle, sans imposer de Bedrock au build.
@@ -160,14 +243,18 @@ function processCopy(run) {
 }
 function advance(id, run) {
   run.state = "loading";
+  cleanupRoom(run);
+  if (runs.get(id) !== run) return;
   // Le joueur quitte la salle avant qu'elle soit remplacée.
   api.setPosition(id, translate(run, NO_EXIT.elevatorSpawn));
   const room = selectRoom();
-  run.isAnomaly = !same(room, NO_EXIT.templates.room);
-  queueCopy(run, room, translate(run, NO_EXIT.templates.room));
+  run.roomId = room.id;
+  run.isAnomaly = room.id !== "default";
+  queueCopy(run, room.source, translate(run, NO_EXIT.templates.room));
   msg(id, "L'ascenseur monte…");
 }
-function gameTick() {
+function gameTick(ms) {
+  tickGuides(ms);
   npcTicks++;
   if (tuneNpc && receptionistId != null) {
     tuneNpc = false;
@@ -182,6 +269,16 @@ function gameTick() {
         // Après le premier étage, garder le joueur hors du chunk remplacé.
         if (run.floor > 1) api.setPosition(id, translate(run, NO_EXIT.elevatorSpawn));
         if (processCopy(run)) {
+          const roomOrigin = translate(run, NO_EXIT.templates.room);
+          const [x, y, z] = plus(roomOrigin, [16, 4, 16]);
+          // Une erreur dans un événement personnalisé ne doit pas interrompre le jeu.
+          try {
+            const cleanup = onRoomEvent(run.roomId, run.floor - 1, x, y, z, id);
+            if (typeof cleanup === "function") run.roomCleanup = cleanup;
+          }
+          catch (e) { try { api.log("NO EXIT | onRoomEvent : " + String(e)); } catch (_) {} }
+          // L'événement peut lui-même terminer la partie ou déconnecter le joueur.
+          if (runs.get(id) !== run) { cleanupRoom(run); continue; }
           run.state = "playing";
           api.setPosition(id, translate(run, NO_EXIT.elevatorSpawn));
           msg(id, "Étage " + run.floor + " — explorez la salle.");
@@ -198,8 +295,19 @@ function spawnReceptionist() {
     if (receptionistId != null) tuneNpc = true;
   } catch (_) { receptionistId = null; }
 }
-onPlayerJoin = (id) => { api.setPosition(id, NO_EXIT.lobby); msg(id, "Bienvenue. Cliquez sur la réception pour commencer."); spawnReceptionist(); };
-onPlayerLeave = (id) => { runs.delete(id); };
+onPlayerJoin = (id) => {
+  api.setPosition(id, NO_EXIT.lobby);
+  msg(id, "Bienvenue. Cliquez sur la réception pour commencer. /guide pour réécouter, /guide stop pour fermer.");
+  spawnReceptionist();
+  startGuide(id);
+};
+onPlayerLeave = (id) => { stopGuide(id, false); endRun(id); };
+playerCommand = (id, command) => {
+  const text = String(command ?? "").trim().replace(/^\//, "").toLowerCase();
+  if (text === "guide") { startGuide(id); return true; }
+  if (text === "guide stop") { stopGuide(id); return true; }
+  // Ne rien retourner : les commandes natives Bloxd doivent rester disponibles.
+};
 onPlayerClick = (id, alt, x, y, z, block, target) => {
   if (receptionistId != null && target === receptionistId) { begin(id); return; }
   const run = runs.get(id);
@@ -219,6 +327,10 @@ onPlayerClick = (id, alt, x, y, z, block, target) => {
 onPlayerDamagingMob = (id, mobId) => { if (mobId === receptionistId) return "preventDamage"; };
 onWorldAttemptDespawnMob = (mobId) => { if (mobId === receptionistId) return "preventDespawn"; };
 onMobDespawned = (mobId) => { if (mobId === receptionistId) receptionistId = null; };
-onRespawnRequest = (id) => { runs.delete(id); return NO_EXIT.lobby; };
-onClose = () => { if (receptionistId != null) { const id = receptionistId; receptionistId = null; try { api.despawnMob(id); } catch (_) {} } };
+onRespawnRequest = (id) => { stopGuide(id); endRun(id); return NO_EXIT.lobby; };
+onClose = () => {
+  for (const id of guides.keys()) stopGuide(id);
+  for (const id of runs.keys()) endRun(id);
+  if (receptionistId != null) { const id = receptionistId; receptionistId = null; try { api.despawnMob(id); } catch (_) {} }
+};
 tick = gameTick;

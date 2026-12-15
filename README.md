@@ -12,6 +12,12 @@ Les coordonnées et le comportement des boutons doivent encore être **validés 
 
 **Attention :** chaque partie écrase trois chunks entiers à des positions aléatoires dans la zone X/Z `[-100000, 100000]`, Y `[1000, 10000]`. Les chunks des modèles et ceux des autres parties actives sont évités, mais les constructions existantes et les anciennes parties **ne sont pas détectées**. Assure-toi que cette zone peut être écrasée. Les copies ne sont pas effacées à la fin.
 
+## Guide de bienvenue
+
+À chaque connexion, « La voix » explique les règles en six répliques, sans bloquer le jeu. Le panneau disparaît à la fin ; une défaite ou un respawn l'arrête aussi. Le joueur peut utiliser `/guide` pour le réécouter ou `/guide stop` pour le fermer. Comme les autres commandes World Code, celles-ci ne sont pas reçues en mode admin.
+
+La voix utilise l'option native `dialogue` de Bloxd : un synthétiseur **grave et lent** produit des sons par syllabe pendant que les mots s'affichent. Ce n'est pas une narration humaine enregistrée. Le texte, le rythme (`GUIDE_LINE_MS`) et les paramètres de la voix (`GUIDE_VOICE`) sont modifiables en haut du World Code. L'audibilité, la lisibilité et le rythme restent à vérifier dans Bloxd.
+
 ## Coordonnées configurées
 
 Les coordonnées de chunks ci-dessous sont celles des modèles originaux ; un chunk fait 32 × 32 × 32 blocs. La disposition relative des trois chunks est conservée dans chaque partie.
@@ -39,6 +45,53 @@ Les modèles sont renseignés en **coordonnées de chunks**, comme ci-dessus. La
 - La réponse est comparée au type de la salle. Une bonne réponse mène à l’étage suivant. Une mauvaise réponse termine la partie et renvoie le joueur au spawn `[16, 3, 3]` ; il peut cliquer sur la réception pour recommencer. Les conditions de victoire restent à définir.
 - Les chunks source et destination sont demandés via `getBlock` avant `copyChunk`. Le code cherche un bloc témoin dans le modèle, met temporairement le bloc correspondant à l'air **dans la destination**, puis vérifie sa recopie. La recherche est limitée à 64 lectures par tick et ne modifie jamais les modèles. Une source vide ou une copie échouée renvoie à l'accueil. Une salle sans bloc solide ou contenant seulement des blocs qui changent spontanément n'est pas un modèle fiable.
 - Les messages utilisent des gris bleutés et du blanc. L'apparence blanc/marron/gris de l'hôtel dépend des constructions.
+
+## Programmer ses anomalies : `onRoomEvent`
+
+Modifie la fonction `onRoomEvent` tout en haut de [`world-code/worldCode.js`](world-code/worldCode.js). Elle est appelée **une fois pour chaque salle prête**, après la copie vérifiée, juste avant que la salle soit jouable, y compris pour la première salle. Au changement d’étage, le joueur attend déjà dans l’ascenseur d’entrée pendant la copie. Elle n'est pas appelée si la copie échoue ou si le joueur quitte avant la fin du chargement.
+
+```js
+function onRoomEvent(roomId, roomNum, x, y, z, playerId) {
+  api.log(roomId);       // "default" ou numéro d'anomalie
+  api.log(roomNum);      // 0, 1, 2... ; la première salle est toujours 0
+  api.log([x, y, z]);    // centre du chunk copié, à base Y + 4
+
+  if (roomId === 2 && roomNum >= 1) {
+    // Ton code pour l'anomalie 2, par exemple autour de [x, y, z].
+  }
+}
+```
+
+- `roomId` vaut `"default"` pour une salle normale, sinon le numéro **stable** du modèle : `2` pour `[2,1,0]`, …, `29` pour `[29,1,0]`. Il ne dépend pas de l'ordre du tirage.
+- `roomNum` compte les salles de cette partie à partir de **0**. Il est indépendant du texte d'étage affiché au joueur, qui commence à 1.
+- `x`, `y`, `z` sont des coordonnées de blocs **dans la copie de la partie**, et non dans les modèles. Plus précisément : origine du chunk de salle copiée + `[16, 4, 16]` ; aucune recherche automatique du sol n'est faite.
+- `playerId` est un sixième argument facultatif pour distinguer les parties simultanées. Tu peux omettre cet argument dans ta fonction si tu n'en as pas besoin.
+- La fonction est synchrone. Une exception est journalisée avec `api.log` sans arrêter la partie, mais ses éventuelles modifications déjà effectuées ne sont pas annulées. Pour nettoyer tes entités et effets, tu peux retourner une fonction comme expliqué ci-dessous.
+
+### Nettoyer une anomalie
+
+`onRoomEvent` peut retourner une **fonction de nettoyage**. Le moteur la garde pour cette salle et l'appelle une seule fois : avant son remplacement, ou lorsque la partie se termine (mauvaise réponse, déconnexion, respawn ou fermeture normale du World Code). Chaque partie conserve son propre nettoyage.
+
+Par exemple, pour faire apparaître un NPC dans l'anomalie 2 et le retirer ensuite :
+
+```js
+function onRoomEvent(roomId, roomNum, x, y, z, playerId) {
+  if (roomId === 2) {
+    const mobId = api.attemptSpawnMob("NPC", x, y, z, { name: "Anomalie" });
+
+    // Le spawn peut échouer et renvoyer null.
+    return () => {
+      if (mobId != null) api.despawnMob(mobId);
+    };
+  }
+}
+```
+
+Le nettoyage est facultatif : une salle qui ne retourne rien fonctionne comme avant. Pour plusieurs mobs ou effets, retourne une seule fonction qui les nettoie tous. Les erreurs synchrones dans cette fonction sont journalisées sans interrompre la partie. Si `onRoomEvent` échoue **avant de retourner** sa fonction, aucun nettoyage ne peut être enregistré : gère toi-même les ressources déjà créées dans ce cas. Une fermeture brutale du serveur ne garantit pas l'exécution de `onClose`.
+
+La salle centrale est recopiée à chaque étage, mais les blocs modifiés ailleurs, les mobs et les effets ne sont pas nettoyés automatiquement : prévois leur suppression dans la fonction retournée. Pour les tâches différées, annule-les ou empêche-les d'agir après le nettoyage, afin qu'elles ne recréent pas une anomalie une fois la salle quittée.
+
+Pour ajouter un modèle plus tard, ajoute dans `NO_EXIT.templates.anomalies` une entrée avec un `id` numérique unique et une `source` en blocs, par exemple `{ id: 30, source: chunkToBlock([30, 1, 0]) }`. Ne réutilise pas un identifiant déjà présent. Ces identifiants restent associés à leurs modèles même si la liste est réordonnée ou qu'une entrée est retirée.
 
 ## Vérifications locales
 
