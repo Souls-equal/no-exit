@@ -65,7 +65,7 @@ const RECORD_KEY = "noExitBestFloor";
 const CLIENT_OPTIONS = {
   autoRespawn: true, auraPerLevel: 0, ambientLightColourOverride: "#384A68",
   canSeeNametagsThroughWalls: false, fogChunkDistanceOverride: 0.35,
-  hideCoordinates: true, maxHealth: 10, secsToRespawn: 0, useInventory: false,
+  hideCoordinates: true, maxHealth: 10, secsToRespawn: 0, useInventory: false, jumpAmount: 0,
 };
 const LEADERBOARD_INFO = {
   name: { displayName: "Name", sortPriority: 1 },
@@ -99,12 +99,53 @@ const AMBIENT_SOUNDS = ["carCrash", "doorKnock", "horrorFright", "metalDoorKnock
 const AMBIENT_LINES = [
   n => "I quite like room " + n + ". Do you?",
   n => "Room " + n + " feels familiar, doesn't it?",
+  n => "Room " + n + ". Have we met before?",
+  n => "I wonder what room " + n + " remembers about you.",
+  n => "Do you like what they've done with room " + n + "?",
+  n => "Room " + n + " has a certain charm, don't you think?",
+  n => "Room " + n + ". Another number, another chance to look closely.",
+  () => "This feels repetitive. Has anything changed?",
+  () => "The same room again? Take a closer look.",
+  () => "Everything looks familiar. Is it exactly the same?",
+  () => "Round and round we go. Did you notice anything different?",
+  () => "Another familiar hallway. Are you sure nothing has moved?",
+  () => "It all starts to blur together, doesn't it? Look carefully.",
+  () => "It feels like we've been here before. What do you think?",
+  () => "The room looks the same at first glance. And at second glance?",
+  () => "Another floor, another room. Or perhaps the same one?",
+  () => "Even familiar places can surprise you. Take your time.",
   () => "You are not the first to walk this corridor.",
   () => "It was quieter before you arrived.",
   () => "Take your time. The building is in no hurry.",
   () => "Are you sure you remember every detail?",
   () => "Some doors are better left unnoticed.",
+  () => "The silence suits this place, don't you think?",
+  () => "I wonder how long you've been walking.",
+  () => "Do you remember how you got here?",
+  () => "Funny. I thought I heard something behind you.",
+  () => "Don't mind the noise. It might just be the building.",
+  () => "You seem more comfortable here than the others did.",
+  () => "The elevator always knows where to find you.",
+  () => "Look around. There is no need to rush.",
+  () => "It gets easier to doubt yourself after a while.",
+  () => "I used to count the floors. I stopped eventually.",
+  () => "Something about this place rewards patience.",
+  () => "Have you noticed how quiet it gets between floors?",
+  () => "I hope you paid attention the first time.",
+  () => "How many times have you walked past that wall?",
+  () => "There is comfort in routine. For some people.",
+  () => "Sometimes the smallest detail is the easiest to miss.",
+  () => "You're doing well. At least, I think you are.",
+  () => "Perhaps the building is watching you too.",
+  () => "I'm still here, if you were wondering.",
+  () => "No need to be afraid. Not yet, anyway.",
+  () => "These walls are rather good at keeping secrets.",
+  () => "Do you trust what you remember?",
+  () => "It would be a shame to miss something obvious.",
 ];
+// Fréquence augmentée d'un tiers : les délais sont multipliés par 3/4.
+const VOICE_DELAY_MIN_MS = 41250;
+const VOICE_DELAY_MAX_MS = 82500;
 const MUSIC_INTERVAL_MS = 4000;
 const PARTICLE_INTERVAL_MS = 1500;
 let musicElapsed = 0;
@@ -253,9 +294,14 @@ function tickAmbience(run, elapsed) {
     // Pas de dialogue si un guide est ouvert, même pour /guide.
     const eligible = [...run.members].filter(id => !guides.has(id));
     if (eligible.length) {
-      const line = AMBIENT_LINES[Math.floor(Math.random() * AMBIENT_LINES.length)](roomNumber(run));
+      // Éviter de répéter immédiatement la même phrase dans une partie.
+      const last = run.previousVoiceLine;
+      let index = Math.floor(Math.random() * (AMBIENT_LINES.length - (last == null ? 0 : 1)));
+      if (last != null && index >= last) index++;
+      run.previousVoiceLine = index;
+      const line = AMBIENT_LINES[index](roomNumber(run));
       for (const member of eligible) startGuide(member, [line]);
-      run.voiceTimer = randomDelay(55000, 110000);
+      run.voiceTimer = randomDelay(VOICE_DELAY_MIN_MS, VOICE_DELAY_MAX_MS);
     }
   }
   if (run.particleTimer > 0) return;
@@ -419,7 +465,7 @@ function begin(id, members = [id]) {
   catch (_) { msg(id, "Could not identify the lobby. Please try again.", "alert"); return false; }
   const site = chooseOrigin(fixedLobby);
   if (!site || site.error) { msg(id, site?.error || "Could not reserve a game area.", "alert"); return false; }
-  const run = { ...site, members: new Set(members), tutorials: new Map(members.map(member => [member, [false, false]])), arrivals: new Map(), queue: [], floor: 1, state: "loading", isAnomaly: false, roomId: "default", roomCleanup: null, needsCleanup: false, fade: null, soundTimer: randomDelay(30000, 65000), voiceTimer: randomDelay(55000, 110000), particleTimer: PARTICLE_INTERVAL_MS };
+  const run = { ...site, members: new Set(members), tutorials: new Map(members.map(member => [member, [false, false]])), arrivals: new Map(), queue: [], floor: 1, state: "loading", isAnomaly: false, roomId: "default", roomCleanup: null, needsCleanup: false, fade: null, soundTimer: randomDelay(30000, 65000), voiceTimer: randomDelay(VOICE_DELAY_MIN_MS, VOICE_DELAY_MAX_MS), previousVoiceLine: null, particleTimer: PARTICLE_INTERVAL_MS };
   const t = NO_EXIT.templates;
   queueCopy(run, t.entrance, run.targets[0]);
   queueCopy(run, t.room, run.targets[1]);

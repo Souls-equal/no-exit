@@ -36,7 +36,7 @@ Si un joueur se déconnecte ou demande un respawn, il quitte seul la partie ; le
 
 ## Présentation et records
 
-- À la connexion, les options client configurent le respawn automatique immédiat, la lumière ambiante `#384A68`, le brouillard à `0.35`, 10 points de vie et masquent les coordonnées, l’inventaire et les nametags à travers les murs ; `auraPerLevel` est fixé à `0`.
+- À la connexion, les options client configurent le respawn automatique immédiat, la lumière ambiante `#384A68`, le brouillard à `0.35`, 10 points de vie, désactivent le saut et masquent les coordonnées, l’inventaire et les nametags à travers les murs ; `auraPerLevel` est fixé à `0`.
 - Après une bonne réponse, l’écran passe progressivement au noir en 300 ms. La téléportation et le remplacement de la salle se font ensuite ; le noir est maintenu jusqu’à la fin de la copie vérifiée, puis disparaît progressivement en 300 ms. En cas de sortie ou d’échec, la teinte est retirée.
 - Le meilleur étage **effectivement atteint** est enregistré individuellement avec `api.setPlayerDbValue`, clé `noExitBestFloor` : la salle de référence vaut 0 et la suivante 1. En groupe, chaque membre obtient son propre record après confirmation de son arrivée. Une mauvaise réponse ou une copie/arrivée ratée ne valide pas l’étage suivant.
 - Le classement natif du **lobby** affiche les joueurs présents et leurs records, avec `lobbyLeaderboardInfo` et `lobbyLeaderboardValues` comme dans Block Pirate. Les records sont persistants via la base Bloxd, mais ce tableau n’est pas un classement mondial des joueurs hors ligne.
@@ -73,7 +73,7 @@ La voix utilise le préréglage natif `regular` de l’option `dialogue` de Blox
 - À l’accueil, `Slow-Motion-Bensound` est sélectionnée avec l’option `music`, comme dans Dungeon Break. Pendant une partie (y compris le chargement), l’option est forcée à `null` environ toutes les 4 secondes. Au retour à l’accueil, le morceau revient ; sa lecture et sa répétition effectives restent à vérifier dans Bloxd.
 - Une bonne réponse joue `suspenseRiser` pour chaque membre ; des sons inquiétants de la liste configurée sont tirés toutes les 30 à 65 secondes de jeu actif, au même moment pour le groupe.
 - La salle centrale émet des particules tombantes uniquement près des joueurs présents dans ce chunk : une émission par groupe proche, toutes les 1,5 secondes, avec au maximum quatre émissions par partie. Pas de particules dans les ascenseurs ou au chargement.
-- À partir de la salle 2, le narrateur commente parfois le numéro ou l’ambiance. Il attend qu’aucun guide ne soit ouvert pour chaque destinataire ; il ne coupe jamais le tutoriel ni `/guide`. Ses interventions sont espacées de 55 à 110 secondes de jeu actif, et s’interrompent à la transition ou à la sortie.
+- À partir de la salle 2, le narrateur commente parfois le numéro ou l’ambiance. Il attend qu’aucun guide ne soit ouvert pour chaque destinataire ; il ne coupe jamais le tutoriel ni `/guide`. Ses interventions sont espacées d’environ 41 à 83 secondes de jeu actif (fréquence augmentée d’un tiers) et s’interrompent à la transition ou à la sortie. Deux phrases identiques ne se suivent pas.
 - Les sons, particules, libellés et dialogues reposent sur les API Bloxd ; leur rendu, leur volume, les noms des sons et les performances restent à vérifier en jeu.
 
 ## Coordonnées configurées

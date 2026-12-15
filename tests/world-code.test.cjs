@@ -1092,7 +1092,7 @@ test('les vérifications d’arrivée sont annulées au départ ou lors du passa
 
 test('options client appliquées à la connexion et classement configuré comme Block Pirate', () => {
   const s=setup(); s.ctx.onPlayerJoin('p'); const o=s.clientOptions.get('p');
-  for (const [key,value] of Object.entries({autoRespawn:true,auraPerLevel:0,ambientLightColourOverride:'#384A68',canSeeNametagsThroughWalls:false,fogChunkDistanceOverride:0.35,hideCoordinates:true,maxHealth:10,secsToRespawn:0,useInventory:false}))
+  for (const [key,value] of Object.entries({autoRespawn:true,auraPerLevel:0,ambientLightColourOverride:'#384A68',canSeeNametagsThroughWalls:false,fogChunkDistanceOverride:0.35,hideCoordinates:true,maxHealth:10,secsToRespawn:0,useInventory:false,jumpAmount:0}))
     assert.equal(o.get(key),value,key);
   assert.deepEqual(JSON.parse(JSON.stringify(o.get('lobbyLeaderboardInfo'))),{name:{displayName:'Name',sortPriority:1},bestFloor:{displayName:'Best floor',sortPriority:0}});
   assert.deepEqual(JSON.parse(JSON.stringify(s.leaderboardValues[0])),['p','lobbyLeaderboardValues',{bestFloor:0},true]);
@@ -1207,4 +1207,32 @@ test('une sauvegarde toujours indisponible au départ est signalée sans écrase
   s.ctx.onPlayerLeave('p');
   assert.equal(db.get('p').get('noExitBestFloor'),2);
   assert.match(s.logs.join(' '),/record not saved for p \(floor 3\)/);
+});
+
+test('phrases variées en anglais, variantes de répétition et numéro de salle', () => {
+  const s=setup();
+  const lines=Array.from(s.evalCode('AMBIENT_LINES.map(f => f(42))'));
+  assert.ok(lines.length>=40); assert.equal(new Set(lines).size,lines.length);
+  assert.ok(lines.filter(line=>line.includes('42')).length>=5);
+  assert.ok(lines.filter(line=>/same|familiar|repetitive|again/i.test(line)).length>=6);
+  assert.ok(lines.every(line=>typeof line==='string' && line.length>0));
+});
+test('narrateur un tiers plus fréquent, avec une pause initiale et sans répétition immédiate', () => {
+  const s=setup(); s.evalCode('Math.random = () => 0');
+  s.ctx.onPlayerJoin('p'); solo(s.ctx,'p');
+  assert.equal(s.evalCode('runs.get("p").voiceTimer'),41250);
+  assert.equal(s.evalCode('VOICE_DELAY_MAX_MS'),82500);
+  ticks(s.ctx,25);
+  s.evalCode('runs.get("p").floor=3; runs.get("p").voiceTimer=41250');
+  const before=s.dialogues.length; s.ctx.tick(41200); assert.equal(s.dialogues.length,before);
+  s.ctx.tick(50); assert.equal(s.dialogues.at(-1)[2].line,'I quite like room 2. Do you?');
+  assert.equal(s.evalCode('runs.get("p").voiceTimer'),41250);
+  s.ctx.playerCommand('p','guide stop');
+  s.evalCode('runs.get("p").voiceTimer=1'); s.ctx.tick(50);
+  assert.equal(s.dialogues.at(-1)[2].line,"Room 2 feels familiar, doesn't it?");
+  s.ctx.playerCommand('p','guide stop');
+  s.evalCode('runs.get("p").voiceTimer=1; runs.get("p").previousVoiceLine=AMBIENT_LINES.length-1; Math.random=()=>0.999999');
+  s.ctx.tick(50);
+  assert.equal(s.evalCode('runs.get("p").previousVoiceLine'),s.evalCode('AMBIENT_LINES.length-2'));
+  assert.ok(s.evalCode('runs.get("p").voiceTimer')>82499);
 });
