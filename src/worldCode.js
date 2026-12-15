@@ -60,7 +60,7 @@ const COPY_RETRIES = 3;
 const VERIFY_WAIT_TICKS = 5;
 const ARRIVAL_CHECK_MS = 400;
 const ARRIVAL_ATTEMPTS = 2;
-const FADE_MS = 300;
+const FADE_MS = 1000;
 const RECORD_KEY = "noExitBestFloor";
 const CLIENT_OPTIONS = {
   autoRespawn: true, auraPerLevel: 0, ambientLightColourOverride: "#384A68",
