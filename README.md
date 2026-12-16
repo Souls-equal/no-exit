@@ -26,8 +26,8 @@ Le code retire uniquement ses propres éléments de shop : Bloxd peut avoir d’
 Ses boutons sont gratuits :
 
 - **Play solo** lance directement une partie individuelle.
-- **Create a party** crée un salon d’attente numéroté ; partage son numéro aux autres joueurs du même lobby.
-- **Join a party** permet de sélectionner un salon ouvert dans la liste. Les salons accueillent jusqu’à 16 joueurs (`MAX_PARTY_SIZE` dans le code). Les membres déjà présents reçoivent le pseudo du nouvel arrivant.
+- **Create a party** crée un salon d’attente nommé **Alice's Party** si l’hôte s’appelle Alice. Le nom suit le nouvel hôte en cas de transfert.
+- **Join a party** permet de sélectionner un salon ouvert dans la liste. Si deux hôtes ont le même nom affiché, la sélection ambiguë est refusée. Les salons accueillent jusqu’à 16 joueurs (`MAX_PARTY_SIZE` dans le code). Les membres déjà présents reçoivent le pseudo du nouvel arrivant.
 - L’hôte choisit **Start party** quand tout le monde est prêt. **Leave party** permet de quitter avant le lancement. Si l’hôte part, le premier joueur restant devient hôte.
 
 On rejoint uniquement un salon **avant** le lancement, pas une partie déjà en cours. Les listes sont mises à jour dans les shops ouverts ; une sélection périmée est refusée. Chaque membre occupe la même zone et reçoit ses propres flèches et son tutoriel. Une réponse donnée par n’importe quel membre s’applique à tout le groupe : bonne réponse, tous passent à l’étage suivant ; mauvaise réponse ou échec de copie, tous retournent à l’accueil. Pendant le remplacement de la salle, tous attendent dans l’ascenseur d’entrée et les autres clics sont ignorés.

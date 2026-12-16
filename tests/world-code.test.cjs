@@ -620,7 +620,7 @@ const openReception = (s, player) => { s.positions.set(player,[19.5,3,21.5]); s.
 function createGroup(s) {
   s.ctx.onPlayerJoin('p'); s.ctx.onPlayerJoin('q');
   openReception(s,'p'); shopAction(s,'p','create');
-  openReception(s,'q'); shopAction(s,'q','join','Party #1');
+  openReception(s,'q'); shopAction(s,'q','join',"Alice\'s Party");
 }
 test('le clic sur la réception ouvre un shop gratuit, sans démarrer de partie', () => {
   const s=setup(); s.ctx.onPlayerJoin('p'); openReception(s,'p');
@@ -668,13 +668,43 @@ test('tutoriel individuel et événement de salle unique pour une partie en grou
   click(s.ctx,'q',normalButton(s.copies[0][1])); ticks(s.ctx,30);
   assert.equal(calls.length,2); assert.equal(calls[1][1],1);
 });
+test('le nom de l’hôte est utilisé partout et suit le transfert de propriété', () => {
+  const s=setup(); s.ctx.onPlayerJoin('r'); openReception(s,'r'); createGroup(s);
+  const item=(id,key)=>s.shopItems.get(id).get('no-exit-play:'+key);
+  assert.equal(item('p','start').customTitle,"Start Alice's Party");
+  assert.equal(item('q','waiting').customTitle,"Alice's Party");
+  assert.deepEqual(Array.from(item('r','join').userInput.dropdownOptions),["Alice's Party"]);
+  assert.ok(s.messages.some(([,message])=>message.includes("Alice's Party created")));
+  s.ctx.onPlayerLeave('p');
+  assert.equal(item('q','start').customTitle,"Start Bob's Party");
+  assert.deepEqual(Array.from(item('r','join').userInput.dropdownOptions),["Bob's Party"]);
+  shopAction(s,'r','join',"Alice's Party");
+  assert.equal(s.evalCode('playerParty.has("r")'),false);
+  shopAction(s,'r','join',"Bob's Party");
+  assert.equal(s.evalCode('playerParty.get("r") === playerParty.get("q")'),true);
+  assert.ok(s.messages.some(([,message])=>message.includes("r joined Bob's Party")));
+});
+
+test('deux hôtes homonymes ne permettent pas de rejoindre le mauvais groupe', () => {
+  const s=setup(); const getName=s.ctx.api.getEntityName;
+  s.ctx.api.getEntityName=id=>id==='p'||id==='q' ? "O'Brien" : getName(id);
+  for (const id of ['p','q','r']) { s.ctx.onPlayerJoin(id); openReception(s,id); }
+  shopAction(s,'p','create'); shopAction(s,'q','create');
+  assert.deepEqual(Array.from(s.shopItems.get('r').get('no-exit-play:join').userInput.dropdownOptions),["O'Brien's Party"]);
+  shopAction(s,'r','join',"O'Brien's Party");
+  assert.equal(s.evalCode('playerParty.has("r")'),false);
+  assert.match(s.messages.at(-1)[1],/Multiple parties have this name/);
+  shopAction(s,'q','leave'); shopAction(s,'r','join',"O'Brien's Party");
+  assert.equal(s.evalCode('playerParty.get("r") === playerParty.get("p")'),true);
+});
+
 test('départ de l’hôte en attente : transfert, refus des sélections périmées', () => {
   const s=setup(); createGroup(s); s.ctx.onPlayerLeave('p');
   assert.equal(s.evalCode('parties.get(1).host'),'q');
   assert.equal(s.shopItems.get('q').get('no-exit-play:start').hidden,false);
   s.ctx.onPlayerJoin('r'); openReception(s,'r');
   shopAction(s,'q','start'); ticks(s.ctx,25);
-  shopAction(s,'r','join','Party #1');
+  shopAction(s,'r','join',"Alice\'s Party");
   assert.equal(s.evalCode('playerParty.has("r")'),false);
   assert.match(s.messages.at(-1)[1],/no longer available/);
   assert.equal(s.evalCode('runs.size'),1);
@@ -702,7 +732,7 @@ test('un groupe partage la zone fixe sans permettre à une autre partie de l’�
 test('deux groupes progressent indépendamment et un achat périmé est refusé', () => {
   const s=setup(); createGroup(s);
   s.ctx.onPlayerJoin('r'); s.ctx.onPlayerJoin('t'); openReception(s,'r'); shopAction(s,'r','create');
-  openReception(s,'t'); shopAction(s,'t','join','Party #2');
+  openReception(s,'t'); shopAction(s,'t','join',"r\'s Party");
   shopAction(s,'p','start'); shopAction(s,'r','start'); ticks(s.ctx,25);
   assert.equal(s.copies.length,6);
   assert.equal(s.evalCode('runs.get("p") === runs.get("q")'),true);
@@ -711,7 +741,7 @@ test('deux groupes progressent indépendamment et un achat périmé est refusé'
   click(s.ctx,'p',anomalyButton(s.copies[0][1]));
   assert.equal(s.evalCode('runs.has("p") || runs.has("q")'),false);
   assert.equal(s.evalCode('runs.get("r").floor'),1); assert.equal(s.evalCode('runs.get("t").floor'),1);
-  shopAction(s,'q','join','Party #2'); assert.equal(s.evalCode('runs.has("q")'),false);
+  shopAction(s,'q','join',"r\'s Party"); assert.equal(s.evalCode('runs.has("q")'),false);
 });
 test('l’échec du lancement conserve le groupe en attente', () => {
   const s=setup({lobbyName:'no_exit-v1'}); start(s,'other'); createGroup(s);
@@ -724,12 +754,12 @@ test('l’échec du lancement conserve le groupe en attente', () => {
 });
 test('un salon plein refuse les nouveaux membres et reste cohérent après un départ', () => {
   const s=setup(); s.ctx.onPlayerJoin('p'); openReception(s,'p'); shopAction(s,'p','create');
-  for(let i=1;i<=15;i++) { const id='m'+i; s.ctx.onPlayerJoin(id); openReception(s,id); shopAction(s,id,'join','Party #1'); }
-  s.ctx.onPlayerJoin('extra'); openReception(s,'extra'); shopAction(s,'extra','join','Party #1');
+  for(let i=1;i<=15;i++) { const id='m'+i; s.ctx.onPlayerJoin(id); openReception(s,id); shopAction(s,id,'join',"Alice\'s Party"); }
+  s.ctx.onPlayerJoin('extra'); openReception(s,'extra'); shopAction(s,'extra','join',"Alice\'s Party");
   assert.equal(s.evalCode('parties.get(1).members.size'),16);
   assert.equal(s.evalCode('playerParty.has("extra")'),false);
   assert.match(s.messages.at(-1)[1],/no longer available/);
-  shopAction(s,'m1','leave'); shopAction(s,'extra','join','Party #1');
+  shopAction(s,'m1','leave'); shopAction(s,'extra','join',"Alice\'s Party");
   assert.equal(s.evalCode('parties.get(1).members.size'),16);
   assert.equal(s.evalCode('playerParty.has("extra")'),true);
 });
@@ -1262,12 +1292,12 @@ test('teinte annulée en cas de départ, respawn ou échec durant une transition
 test('le pseudo est annoncé aux membres de la party uniquement après une adhésion valide', () => {
   const s=setup(); s.ctx.onPlayerJoin('p'); s.ctx.onPlayerJoin('q'); s.ctx.onPlayerJoin('r');
   openReception(s,'p'); shopAction(s,'p','create'); openReception(s,'q');
-  const before=s.messages.length; shopAction(s,'q','join','Party #1');
+  const before=s.messages.length; shopAction(s,'q','join',"Alice\'s Party");
   const after=s.messages.slice(before);
-  assert.ok(after.some(([id,m])=>id==='p' && /Bob joined party #1/.test(m)));
+  assert.ok(after.some(([id,m])=>id==='p' && /Bob joined Alice's Party/.test(m)));
   assert.ok(!after.some(([id,m])=>id==='r' && /Bob joined/.test(m)));
-  openReception(s,'r'); const n=s.messages.length; shopAction(s,'r','join','Party #999');
-  assert.ok(!s.messages.slice(n).some(([,m])=>/joined party/.test(m)));
+  openReception(s,'r'); const n=s.messages.length; shopAction(s,'r','join',"Unknown\'s Party");
+  assert.ok(!s.messages.slice(n).some(([,m])=>/joined .*Party/.test(m)));
 });
 
 test('fondu synchronisé pour le groupe, et la sortie d’un membre ne laisse pas son écran noir', () => {

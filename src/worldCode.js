@@ -694,19 +694,23 @@ function shopItem(title, description, button, hidden = false, input = undefined)
   if (input) item.userInput = input;
   return item;
 }
+function playerName(id) {
+  try { return api.getEntityName(id) || "A player"; } catch (_) { return "A player"; }
+}
+function partyName(party) { return playerName(party.host) + "'s Party"; }
 function refreshShop(id) {
   if (!canUseReception(id)) return;
   const party = playerParty.get(id);
   const playing = runs.has(id);
-  const options = [...parties.values()].filter(p => p.members.size < MAX_PARTY_SIZE).map(p => "Party #" + p.id);
+  const options = [...new Set([...parties.values()].filter(p => p.members.size < MAX_PARTY_SIZE).map(partyName))];
   const host = party && party.host === id;
   const items = {
     solo: shopItem("Play solo", "Start a private game immediately.", "Play", !!party || playing),
     create: shopItem("Create a party", "Create a waiting room and invite players to join.", "Create", !!party || playing),
     join: shopItem("Join a party", options.length ? "Choose a waiting party." : "No party is currently waiting.", "Join", !!party || playing || !options.length, { type: "dropdown", dropdownOptions: options.length ? options : ["No parties"], shouldResetSelectionOnOptionsChange: true }),
-    start: shopItem("Start party #" + (party?.id || ""), party ? party.members.size + "/" + MAX_PARTY_SIZE + " players. Everyone starts together." : "", "Start", !host || playing),
+    start: shopItem(party ? "Start " + partyName(party) : "Start party", party ? party.members.size + "/" + MAX_PARTY_SIZE + " players. Everyone starts together." : "", "Start", !host || playing),
     leave: shopItem("Leave party", "Leave the waiting room.", "Leave", !party || playing),
-    waiting: shopItem("Party #" + (party?.id || ""), party ? party.members.size + "/" + MAX_PARTY_SIZE + " players. Waiting for the host." : "", "Waiting", !party || !!host || playing),
+    waiting: shopItem(party ? partyName(party) : "Party", party ? party.members.size + "/" + MAX_PARTY_SIZE + " players. Waiting for the host." : "", "Waiting", !party || !!host || playing),
   };
   items.waiting.canBuy = false;
   for (const [key, item] of Object.entries(items)) api.createShopItemForPlayer(id, SHOP_CATEGORY, key, item);
@@ -770,7 +774,7 @@ function removeWaitingPlayer(id) {
   if (!party.members.size) parties.delete(party.id);
   else {
     if (party.host === id) party.host = party.members.values().next().value;
-    for (const member of party.members) msg(member, "Party #" + party.id + " now has " + party.members.size + " player(s)." + (party.host === member ? " You are the host." : ""));
+    for (const member of party.members) msg(member, partyName(party) + " now has " + party.members.size + " player(s)." + (party.host === member ? " You are the host." : ""));
   }
   refreshOpenShops();
 }
@@ -778,19 +782,20 @@ function createParty(id) {
   if (runs.has(id) || playerParty.has(id)) { msg(id, "Leave your current game or party first."); return; }
   const party = { id: nextPartyId++, host: id, members: new Set([id]) };
   parties.set(party.id, party); playerParty.set(id, party);
-  msg(id, "Party #" + party.id + " created. Other players can join from the reception menu.");
+  msg(id, partyName(party) + " created. Other players can join from the reception menu.");
   refreshOpenShops();
 }
 function joinParty(id, input) {
   if (runs.has(id) || playerParty.has(id)) { msg(id, "Leave your current game or party first."); return; }
-  const match = /^Party #(\d+)$/.exec(String(input || ""));
-  const party = match && parties.get(Number(match[1]));
+  // Les noms du menu sont des chaînes ; ne jamais choisir arbitrairement entre deux homonymes.
+  const matches = [...parties.values()].filter(p => partyName(p) === String(input || ""));
+  if (matches.length > 1) { msg(id, "Multiple parties have this name. Please ask a host to change or leave their party."); refreshOpenShops(); return; }
+  const party = matches[0];
   if (!party || party.members.size >= MAX_PARTY_SIZE) { msg(id, "This party is no longer available. Refresh the menu and try again."); refreshOpenShops(); return; }
-  let name = "A player";
-  try { name = api.getEntityName(id) || name; } catch (_) {}
-  for (const member of party.members) msg(member, [part(name, "accent"), part(" joined party #" + party.id + ".")]);
+  const name = playerName(id);
+  for (const member of party.members) msg(member, [part(name, "accent"), part(" joined " + partyName(party) + ".")]);
   party.members.add(id); playerParty.set(id, party);
-  for (const member of party.members) msg(member, "Party #" + party.id + " now has " + party.members.size + " player(s).");
+  for (const member of party.members) msg(member, partyName(party) + " now has " + party.members.size + " player(s).");
   refreshOpenShops();
 }
 function startParty(id) {
