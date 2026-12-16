@@ -161,6 +161,10 @@ const nearReception = new Set();
 const knownShopPlayers = new Set();
 const SHOP_CATEGORY = "no-exit-play";
 const SHOP_ITEMS = ["solo", "create", "join", "start", "leave", "waiting"];
+const SHOP_IMAGES = {
+  solo: "fa-solid fa-play", create: "fa-solid fa-plus",
+  leave: "fa-solid fa-user-slash", start: "fa-solid fa-up-from-bracket",
+};
 const RECEPTION_RADIUS = 4;
 const MAX_PARTY_SIZE = 16;
 let nextPartyId = 1;
@@ -713,7 +717,10 @@ function refreshShop(id) {
     waiting: shopItem(party ? partyName(party) : "Party", party ? party.members.size + "/" + MAX_PARTY_SIZE + " players. Waiting for the host." : "", "Waiting", !party || !!host || playing),
   };
   items.waiting.canBuy = false;
-  for (const [key, item] of Object.entries(items)) api.createShopItemForPlayer(id, SHOP_CATEGORY, key, item);
+  for (const [key, item] of Object.entries(items)) {
+    if (SHOP_IMAGES[key]) item.image = SHOP_IMAGES[key];
+    api.createShopItemForPlayer(id, SHOP_CATEGORY, key, item);
+  }
   api.configureShopCategoryForPlayer(id, SHOP_CATEGORY, { customTitle: "Play", autoSelectCategory: true });
 }
 function canUseReception(id) {

@@ -631,6 +631,18 @@ test('le clic sur la réception ouvre un shop gratuit, sans démarrer de partie'
   shopAction(s,'p','solo'); ticks(s.ctx,25);
   assert.equal(s.evalCode('runs.get("p").state'),'playing'); assert.equal(s.shopOpens.length,0);
 });
+test('icônes du shop : chaque action conserve son image lors des actualisations', () => {
+  const s=setup(); s.ctx.onPlayerJoin('p'); openReception(s,'p');
+  const expected={solo:'fa-solid fa-play', create:'fa-solid fa-plus',
+    leave:'fa-solid fa-user-slash', start:'fa-solid fa-up-from-bracket',
+    join:'Compass', waiting:'Compass'};
+  const check=()=>{
+    for (const [key,image] of Object.entries(expected))
+      assert.equal(s.shopItems.get('p').get('no-exit-play:'+key).image,image,key);
+  };
+  check(); shopAction(s,'p','create'); check();
+  shopAction(s,'p','leave'); check();
+});
 test('salon créé, rejoint puis lancé par l’hôte : un seul monde et une progression commune', () => {
   const s=setup(); createGroup(s);
   assert.equal(s.evalCode('parties.get(1).members.size'),2);

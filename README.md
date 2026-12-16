@@ -23,7 +23,7 @@ Dans ce lobby de test uniquement, **une seule partie peut être active à la foi
 
 Le code retire uniquement ses propres éléments de shop : Bloxd peut avoir d’autres éléments ou boutons natifs selon le mode de jeu, qui ne sont pas supprimables par cette fonction. L’apparence exacte du bouton de shop est à vérifier en jeu.
 
-Ses boutons sont gratuits :
+Ses boutons sont gratuits et utilisent les icônes Font Awesome demandées pour jouer en solo, créer, quitter et démarrer une party. Leur rendu est à vérifier en jeu :
 
 - **Play solo** lance directement une partie individuelle.
 - **Create a party** crée un salon d’attente nommé **Alice's Party** si l’hôte s’appelle Alice. Le nom suit le nouvel hôte en cas de transfert.
